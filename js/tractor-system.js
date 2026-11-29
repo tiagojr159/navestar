@@ -197,7 +197,7 @@
       const z = rescue ? alignedZ + (Number(tow.destinationZ) - alignedZ) * progress : originZ + (Number(tow.destinationZ) - originZ) * progress;
       const localVictim = rescue && Number(tow.targetUserId) === Number(multiplayerUserId), localTug = Number(tow.userId) === Number(multiplayerUserId);
       if (localVictim) {
-        player.x = x; player.z = z; player.speed = 0;
+        Object.assign(player, {x, y: 0, z, pitch: 0, roll: 0, speed: 0});
         if (align < 1) player.yaw = Math.atan2(tugX - x, -(tugZ - z));
       }
       const targetShip = rescue && !localVictim ? remoteShips.find(ship => Number(ship.id) === Number(tow.targetUserId)) : null;

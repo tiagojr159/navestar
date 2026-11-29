@@ -70,12 +70,17 @@ window.createStationSale = function ({ enabled, api, stationScreen, getCargo, se
         data = { sold: { quantity: amount, unitPrice, total }, station: 'Estação' };
       }
       const sold = data.sold;
+      window.dispatchEvent(new Event('navestar:station-sale-completed'));
       setMessage(`${sold.quantity} kg de ${names[resource].toLowerCase()} vendidos por ${sold.total.toLocaleString('pt-BR')} CR (50% do preço-base).`);
       $('#sellIronAmount').value = '1';
       if (enabled) { await getBank(); await refreshBank(); }
       refreshMarket();
       savePosition();
-    } catch (error) { $('#salePriceLabel').textContent = error.message; }
+      return true;
+    } catch (error) {
+      setMessage(error.message || 'A estação não concluiu a venda.');
+      return false;
+    }
     finally { saleBusy = false; paint(); }
   }
 
@@ -91,7 +96,7 @@ window.createStationSale = function ({ enabled, api, stationScreen, getCargo, se
     $('#sellIronAmount').value = String(Math.max(1, Math.floor(Number(amount) || 1)));
     paint();
     if ($('#sellIronButton').disabled) throw new Error('A nave não tem essa quantidade de minério.');
-    await sell();
+    if (!await sell()) throw new Error('A estação não concluiu a venda.');
   }
   return { open(code) { station = String(code || ''); bank = { items: {} }; paint(); getBank(); }, refresh: getBank, refreshUI: paint, sellCargo };
 };

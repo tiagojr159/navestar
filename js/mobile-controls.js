@@ -113,7 +113,7 @@
     <div class="mc-pop" id="mcPop" aria-live="polite"></div>
     <div class="mc-context" id="mcContext"><button data-click="#orbit">◉ ÓRBITA</button><button data-context-action="dock" data-click="#dockButton">⚓ ACOPLAR</button><button data-context-action="enter-station" data-click="#dockButton" hidden>↗ ENTRAR NA ESTAÇÃO</button></div>
     <div class="mc-directions" aria-label="Controle da camera orbital"><button type="button" data-hold="ArrowUp" aria-label="Olhar para cima">▲</button><button type="button" data-hold="ArrowLeft" aria-label="Girar camera para esquerda">◀</button><button type="button" data-hold="ArrowDown" aria-label="Olhar para baixo">▼</button><button type="button" data-hold="ArrowRight" aria-label="Girar camera para direita">▶</button></div>
-    <div class="mc-joystick" id="mcJoystick" aria-label="Joystick de direção"><div class="mc-stick"></div><small class="mc-stick-legend">DIREÇÃO / ALTITUDE</small></div>
+    <div class="mc-joystick" id="mcJoystick" aria-label="Joystick de direção e aceleração"><div class="mc-stick"></div></div>
     <div class="mc-actions" aria-label="Ações de voo"><button class="mc-action mc-fire" id="mcFire" aria-label="Atirar"><small>SPACE</small><span>ATIRAR</span></button><button class="mc-action mc-mine" id="mcMine" aria-label="Minerar"><small>E</small><span>MINERAR</span></button><button class="mc-action mc-brake" id="mcBrake" aria-label="Frear"><small>X</small><span>FREAR</span></button><button class="mc-action mc-center" id="mcCenter" aria-label="Centralizar câmera"><small>C</small><span>CENTRALIZAR</span></button><button class="mc-action mc-pilot-cabin" id="mcPilotCabin" aria-label="Piloto automático"><small>AUTOPILOTO</small><span>PILOTO AUTOMÁTICO</span></button></div>`;
   document.body.appendChild(ui);
   ui.querySelector('#mcPilotCabin').addEventListener('click',()=>window.crewSystem?.enterPilotCabin?.());
@@ -296,14 +296,33 @@
   const joystick = ui.querySelector('#mcJoystick'), stick = joystick.querySelector('.mc-stick');
   function moveStick(event) {
     const rect = joystick.getBoundingClientRect(), radius = rect.width * .34;
+    if (!(radius > 0)) return;
     const dx = event.clientX - (rect.left + rect.width/2), dy = event.clientY - (rect.top + rect.height/2), len = Math.hypot(dx,dy), scale = len > radius ? radius/len : 1;
     const x = dx*scale, y = dy*scale;
     stick.style.left = `calc(50% + ${x}px)`; stick.style.top = `calc(50% + ${y}px)`;
     joystick.dataset.x = String(x/radius); joystick.dataset.y = String(y/radius); syncKeys();
   }
-  joystick.addEventListener('pointerdown', event => { event.preventDefault(); joystick.dataset.pointer = String(event.pointerId); joystick.setPointerCapture(event.pointerId); moveStick(event); });
+  joystick.addEventListener('pointerdown', event => { if (joystick.dataset.pointer) return; event.preventDefault(); joystick.dataset.pointer = String(event.pointerId); joystick.setPointerCapture(event.pointerId); moveStick(event); });
   joystick.addEventListener('pointermove', event => { if (joystick.dataset.pointer === String(event.pointerId)) { event.preventDefault(); moveStick(event); } });
-  ['pointerup','pointercancel','lostpointercapture'].forEach(type => joystick.addEventListener(type, event => { if (joystick.dataset.pointer !== String(event.pointerId)) return; delete joystick.dataset.pointer; delete joystick.dataset.x; delete joystick.dataset.y; stick.style.left='50%';stick.style.top='50%';syncKeys(); }));
+  function clearJoystick() {
+    delete joystick.dataset.pointer;
+    delete joystick.dataset.x;
+    delete joystick.dataset.y;
+    stick.style.left = stick.style.top = '50%';
+  }
+  function releaseMobileControls() {
+    for (const button of heldPointers.values()) button.classList.remove('pressed');
+    heldPointers.clear();
+    clearJoystick();
+    syncKeys();
+  }
+  ['pointerup','pointercancel','lostpointercapture'].forEach(type => joystick.addEventListener(type, event => {
+    if (joystick.dataset.pointer !== String(event.pointerId)) return;
+    clearJoystick();
+    syncKeys();
+  }));
+  window.addEventListener('blur', releaseMobileControls);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseMobileControls(); });
 
   function closePop() {
     pop.classList.remove('open','minimized');
@@ -450,5 +469,27 @@
   media.addEventListener?.('change',setMobileEnabled);
   wideMedia.addEventListener?.('change',setMobileEnabled);
   addEventListener('resize',updateHud); addEventListener('pagehide',()=>clearInterval(timer),{once:true});
+  const mobileScriptUrl = new URL(document.currentScript?.src || 'js/mobile-controls.js', location.href);
+  const layoutModuleUrl = new URL('./game/ui/MobileControlLayout.js', mobileScriptUrl);
+  const layoutVersion = mobileScriptUrl.searchParams.get('v');
+  if (layoutVersion) layoutModuleUrl.searchParams.set('v', layoutVersion);
+  import(layoutModuleUrl.href).then(() => {
+    const Layout = window.NaveStarMobileControlLayout;
+    if (!Layout || window.mobileControlLayout) return;
+    window.mobileControlLayout = new Layout({
+      container: ui,
+      menu,
+      controls: {
+        hud: ui.querySelector('.mc-hud'),
+        joystick,
+        actions: ui.querySelector('.mc-actions'),
+        menu: menuToggle,
+        fullscreen: fullscreenToggle
+      },
+      getDeadzone: () => window.flightCombat?.deadzone ?? .1,
+      setDeadzone: value => window.flightCombat?.setDeadzone?.(value),
+      onOpen: () => { setMenuOpen(false); closePop(); }
+    });
+  }).catch(error => console.warn('Editor de controles indisponível.', error));
   setMobileEnabled();
 })();

@@ -379,8 +379,8 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
 
         mpResponse([
             'id' => (int)$ship['id'], 'name' => $ship['ship_name'], 'shipClass' => (string)$ship['ship_class'], 'cargoCapacity' => (int)$ship['cargo_capacity_kg'], 'fuelCapacity' => (int)$ship['fuel_capacity_units'], 'username' => $ship['username'], 'role' => $ship['crew_role'] ?? 'pilot', 'stationId' => (int)($ship['docked_station_id'] ?? 0),
-            'x' => (float)$ship['pos_x'], 'y' => (float)$ship['pos_y'], 'z' => (float)$ship['pos_z'],
-            'yaw' => (float)$ship['heading'], 'pitch' => (float)$ship['pitch'], 'roll' => (float)$ship['roll'],
+            'x' => (float)$ship['pos_x'], 'y' => 0.0, 'z' => (float)$ship['pos_z'],
+            'yaw' => (float)$ship['heading'], 'pitch' => 0.0, 'roll' => 0.0,
             'energy' => (int)$ship['energy_units'], 'fuel' => (float)$ship['fuel_units'], 'hull' => (int)$ship['hull_hp'],
             'credits' => (int)$ship['credits'],
             'cargo' => ['Ferro' => (int)$ship['iron_kg'], 'Niquel' => (int)$ship['nickel_kg'], 'Cobalto' => (int)$ship['cobalt_kg'], 'Gelo' => (int)$ship['ice_kg']],
@@ -397,30 +397,27 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') mpResponse(['error' => 'Use POST para sincronizar a nave.'], 405);
         $data = json_decode(file_get_contents('php://input'), true);
         if (!is_array($data)) mpResponse(['error' => 'Dados de nave invÃ¡lidos.'], 400);
-        foreach (['x', 'z', 'yaw'] as $field) {
-            if (!isset($data[$field]) || !is_numeric($data[$field]) || !is_finite((float)$data[$field])) {
-                mpResponse(['error' => 'Coordenada invÃ¡lida.'], 400);
-            }
+        require_once __DIR__ . '/src/Policies/PlanarWorldPolicy.php';
+        require_once __DIR__ . '/src/Policies/FlightMovementPolicy.php';
+        require_once __DIR__ . '/src/DTO/FlightSyncInput.php';
+        try {
+            $flight = \NaveStar\DTO\FlightSyncInput::fromArray($data);
+        } catch (InvalidArgumentException $error) {
+            mpResponse(['error' => $error->getMessage()], 400);
         }
-        $x = max(-450000, min(450000, (float)$data['x']));
-        $z = max(-450000, min(450000, (float)$data['z']));
-        $yaw = fmod((float)$data['yaw'], M_PI * 2);
-        $y = max(-450000, min(450000, (float)($data['y'] ?? 0)));
-        $pitch = max(-1.35, min(1.35, (float)($data['pitch'] ?? 0)));
-        $speed = max(0, min(50, (float)($data['speed'] ?? 0)));
-        $cargo = is_array($data['cargo'] ?? null) ? $data['cargo'] : [];
-        $iron = max(0, min(1000000, (int)($cargo['Ferro'] ?? 0)));
-        $nickel = max(0, min(1000000, (int)($cargo['Niquel'] ?? 0)));
-        $cobalt = max(0, min(1000000, (int)($cargo['Cobalto'] ?? 0)));
-        $ice = max(0, min(1000000, (int)($cargo['Gelo'] ?? 0)));
-        $energy = max(0, min(1000000, (int)($data['energy'] ?? 0)));
-        $fuelInput = max(0,(float)($data['fuel']??1000));
-        $credits = max(0, min(1000000000, (int)($data['credits'] ?? 0)));
-        $weapon = is_array($data['weapon'] ?? null) ? $data['weapon'] : [];
-        $kind = in_array($weapon['kind'] ?? '', ['pulse', 'ion', 'heavy', 'singularity'], true) ? $weapon['kind'] : 'pulse';
-        $owned = is_array($weapon['owned'] ?? null) ? array_values(array_unique(array_filter($weapon['owned'], fn($item) => is_string($item) && in_array($item, ['pulse', 'ion', 'heavy', 'singularity'], true)))) : [];
-        if (!empty($weapon['installed']) && !$owned) $owned[] = $kind;
-        $ammo = max(0, min($kind === 'singularity' ? 30 : 90, (int)($weapon['ammo'] ?? 0)));
+        $x = $flight->x;
+        $z = $flight->z;
+        $yaw = $flight->yaw;
+        $speed = $flight->speed;
+        $iron = $flight->iron;
+        $nickel = $flight->nickel;
+        $cobalt = $flight->cobalt;
+        $ice = $flight->ice;
+        $fuelInput = $flight->fuel;
+        $weapon = $flight->weapon;
+        $kind = $weapon['kind'];
+        $owned = $weapon['owned'];
+        $ammo = $weapon['ammo'];
         $equippedCodes = ['pulse' => 'pulse_cannon', 'ion' => 'ion_cannon', 'heavy' => 'heavy_plasma_cannon', 'singularity' => 'singularity_cannon'];
         $crewShipQuery=$pdo->prepare("SELECT s.id,s.pos_x,s.pos_z,s.heading,sc.captain_id FROM ship_crew sc JOIN ships s ON s.id=sc.ship_id WHERE sc.copilot_id=? AND sc.status='active' LIMIT 1");
         $crewShipQuery->execute([$userId]); $crewShip=$crewShipQuery->fetch(PDO::FETCH_ASSOC);
@@ -438,12 +435,14 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
             mpResponse(['ok'=>true,'role'=>'copilot','acceptedCargo'=>$accepted,'x'=>(float)$crewShip['pos_x'],'z'=>(float)$crewShip['pos_z'],'yaw'=>(float)$crewShip['heading']]);
         }
         $pdo->beginTransaction();
-        $findShip = $pdo->prepare('SELECT id,hull_hp,fuel_capacity_units,ship_class FROM ships WHERE user_id = ? AND is_active = 1 LIMIT 1 FOR UPDATE');
+        $findShip = $pdo->prepare('SELECT id,hull_hp,fuel_capacity_units,ship_class,selected_weapon_code,pos_x,pos_z,docked_station_id,last_flight_sync_at,TIMESTAMPDIFF(MICROSECOND,last_flight_sync_at,CURRENT_TIMESTAMP(6))/1000000 AS sync_elapsed_seconds FROM ships WHERE user_id = ? AND is_active = 1 LIMIT 1 FOR UPDATE');
         $findShip->execute([$userId]);
         $foundShip = $findShip->fetch(PDO::FETCH_ASSOC);
         $shipId = (int)($foundShip['id'] ?? 0);
+        $isNewShip = $shipId === 0;
         $fuel = min((int)($foundShip['fuel_capacity_units']??1000),$fuelInput);
-        if (($foundShip['ship_class']??'')==='freighter') { $owned=[]; $weapon['installed']=false; $weapon['mounts']=[]; $kind='pulse'; $ammo=0; }
+        $isFreighter = ($foundShip['ship_class'] ?? '') === 'freighter';
+        if ($isFreighter) { $owned=[]; $weapon['installed']=false; $weapon['mounts']=[]; $kind='pulse'; $ammo=0; }
         if ($shipId && (int)$foundShip['hull_hp'] <= 0) {
             $pdo->prepare('UPDATE users SET last_seen_at=NOW() WHERE id=?')->execute([$userId]);
             $pdo->commit();
@@ -454,15 +453,30 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
             $shipId = (int)$pdo->lastInsertId();
         }
         $rescueLock=$pdo->prepare("SELECT id FROM ship_rescue_requests WHERE target_ship_id=? AND status='active' LIMIT 1"); $rescueLock->execute([$shipId]); if($rescueLock->fetchColumn()){ $pdo->prepare('UPDATE users SET last_seen_at=NOW() WHERE id=?')->execute([$userId]); $pdo->commit(); mpResponse(['ok'=>true,'beingTowed'=>true,'hull'=>(int)$foundShip['hull_hp']]); }
-        $pdo->prepare('UPDATE ships SET pos_x=IF(docked_station_id IS NULL,?,pos_x), pos_y=IF(docked_station_id IS NULL,?,pos_y), pos_z=IF(docked_station_id IS NULL,?,pos_z), heading=IF(docked_station_id IS NULL,?,heading), pitch=IF(docked_station_id IS NULL,?,pitch), roll=IF(docked_station_id IS NULL,?,roll), speed=IF(docked_station_id IS NULL,?,speed), iron_kg=?, nickel_kg=?, cobalt_kg=?, ice_kg=?, energy_units=?, fuel_units=LEAST(fuel_units,?), selected_weapon_code=?, is_active=1 WHERE id=? AND user_id=?')
-            ->execute([$x, $y, $z, $yaw, $pitch, (float)($data['roll'] ?? 0), $speed, $iron, $nickel, $cobalt, $ice, $energy, $fuel, $equippedCodes[$kind], $shipId, $userId]);
+        if (!$isNewShip && $foundShip['docked_station_id'] === null && !\NaveStar\Policies\FlightMovementPolicy::allows(
+            ['x' => (float)$foundShip['pos_x'], 'z' => (float)$foundShip['pos_z']],
+            ['x' => $x, 'z' => $z],
+            (float)$foundShip['sync_elapsed_seconds']
+        )) {
+            $pdo->rollBack();
+            mpResponse(['error' => 'Movement exceeds the allowed speed.'], 409);
+        }
+        $ownedEquipmentQuery = $pdo->prepare("SELECT e.code FROM ship_equipment se JOIN equipment e ON e.id=se.equipment_id WHERE se.ship_id=? AND se.quantity>0 AND e.equipment_type='weapon' AND e.is_available=1 FOR UPDATE");
+        $ownedEquipmentQuery->execute([$shipId]);
+        $persistedWeaponKinds = [];
+        foreach ($ownedEquipmentQuery->fetchAll(PDO::FETCH_COLUMN) as $code) {
+            $persistedKind = array_search($code, $equippedCodes, true);
+            if ($persistedKind !== false) $persistedWeaponKinds[] = $persistedKind;
+        }
+        $owned = $isFreighter ? [] : array_values(array_intersect($owned, $persistedWeaponKinds));
+        if (!$isFreighter && !in_array($kind, $owned, true)) {
+            $selectedKind = array_search((string)($foundShip['selected_weapon_code'] ?? ''), $equippedCodes, true);
+            $kind = in_array($selectedKind, $owned, true) ? $selectedKind : ($owned[0] ?? 'pulse');
+        }
+        $pdo->prepare('UPDATE ships SET pos_x=IF(docked_station_id IS NULL,?,pos_x), pos_y=IF(docked_station_id IS NULL,0,pos_y), pos_z=IF(docked_station_id IS NULL,?,pos_z), heading=IF(docked_station_id IS NULL,?,heading), pitch=IF(docked_station_id IS NULL,0,pitch), roll=IF(docked_station_id IS NULL,0,roll), speed=IF(docked_station_id IS NULL,?,speed), last_flight_sync_at=IF(docked_station_id IS NULL,CURRENT_TIMESTAMP(6),last_flight_sync_at), fuel_units=LEAST(fuel_units,?), selected_weapon_code=?, is_active=1 WHERE id=? AND user_id=?')
+            ->execute([$x, $z, $yaw, $speed, $fuel, $equippedCodes[$kind], $shipId, $userId]);
         $pdo->prepare('UPDATE users SET last_seen_at=NOW() WHERE id=?')->execute([$userId]);
 
-        if (in_array('singularity', $owned, true)) {
-            $legitQuery=$pdo->prepare("SELECT 1 FROM ship_equipment se JOIN equipment e ON e.id=se.equipment_id WHERE se.ship_id=? AND e.code='singularity_cannon' AND se.quantity>0 LIMIT 1");
-            $legitQuery->execute([$shipId]);
-            if (!$legitQuery->fetchColumn()) $owned=array_values(array_diff($owned,['singularity']));
-        }
         $equipmentId = $pdo->prepare('SELECT id FROM equipment WHERE code = ? AND is_available = 1');
         $upsertOwned = $pdo->prepare(
             'INSERT INTO ship_equipment (ship_id,equipment_id,quantity,ammo_current,is_equipped) VALUES (?,?,1,?,?)
@@ -474,11 +488,6 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
             $equipmentId->execute([$code]);
             $id = (int)$equipmentId->fetchColumn();
             if ($id) {$mounted=null;foreach(($weapon['mounts']??[]) as $mount){if(is_array($mount)&&($mount['kind']??'')===$ownedKind){$mounted=$mount;break;}}if(!$mounted&&!empty($weapon['installed'])&&$ownedKind===$kind)$mounted=['ammo'=>$ammo];$mountAmmo=$mounted?max(0,min($ownedKind==='singularity'?30:90,(int)($mounted['ammo']??0))):0;$upsertOwned->execute([$shipId,$id,$mountAmmo,$mounted?1:0]);}
-        }
-        if (!empty($weapon['upgraded']) || (int)($weapon['damage'] ?? 0) === 10) {
-            $equipmentId->execute(['pulse_capacitor_mk2']);
-            $upgradeId = (int)$equipmentId->fetchColumn();
-            if ($upgradeId) $upsertOwned->execute([$shipId, $upgradeId, 0, 0]);
         }
         $pdo->commit();
         mpResponse(['ok' => true]);
@@ -580,8 +589,8 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
         $shotYaw = $attackInput['yaw'] ?? $attacker['heading'];
         $shotPitch = $attackInput['pitch'] ?? $attacker['pitch'];
         if (!is_numeric($shotYaw) || !is_numeric($shotPitch) || !is_finite((float)$shotYaw) || !is_finite((float)$shotPitch) || abs((float)$shotPitch) > 1.35) mpResponse(['error'=>'Direção de tiro inválida.'], 400);
-        $distance = $target ? sqrt(pow((float)$attacker['pos_x']-(float)$target['pos_x'],2)+pow((float)$attacker['pos_y']-(float)$target['pos_y'],2)+pow((float)$attacker['pos_z']-(float)$target['pos_z'],2)) : 0;
-        $hit = $target && combatAlignedHit($attacker, $target, (float)$shotYaw, (float)$shotPitch);
+        $distance = $target ? hypot((float)$attacker['pos_x'] - (float)$target['pos_x'], (float)$attacker['pos_z'] - (float)$target['pos_z']) : 0;
+        $hit = $target && combatAlignedHit($attacker, $target, (float)$shotYaw, 0.0);
         $nowMs = (int)floor(microtime(true)*1000);
         $pdo->prepare('INSERT IGNORE INTO ship_weapon_cooldowns(ship_id,weapon_kind) VALUES (?,?)')->execute([(int)$attacker['id'],$requestedKind]);
         $cooldownQuery=$pdo->prepare('SELECT fired_at_ms FROM ship_weapon_cooldowns WHERE ship_id=? AND weapon_kind=? FOR UPDATE');
@@ -891,6 +900,46 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
         $pdo->prepare("UPDATE ships SET selected_weapon_code='singularity_cannon' WHERE id=?")->execute([(int)$ship['id']]);
         $pdo->commit();
         mpResponse(['ok'=>true,'weapon'=>['kind'=>'singularity','damage'=>150,'ammo'=>30,'maxAmmo'=>30,'weightKg'=>700],'credits'=>$wallet-50000,'cargo'=>['Ferro'=>(int)$ship['iron_kg']-1000,'Niquel'=>(int)$ship['nickel_kg']-700,'Cobalto'=>(int)$ship['cobalt_kg']-300]]);
+    }
+
+    if ($action === 'weapon-upgrade') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') mpResponse(['error'=>'Use POST para instalar a melhoria.'],405);
+        $input=mpInput();
+        $stationCode=strtolower(trim((string)($input['station']??'')));
+        if (!preg_match('/^[a-z0-9_-]{2,40}$/',$stationCode)) mpResponse(['error'=>'Estacao invalida.'],400);
+        $stationQuery=$pdo->prepare('SELECT id,pos_x,pos_z,hull_hp FROM space_stations WHERE code=? AND is_active=1 LIMIT 1');
+        $stationQuery->execute([$stationCode]);
+        $station=$stationQuery->fetch(PDO::FETCH_ASSOC);
+        if (!$station) mpResponse(['error'=>'Estacao indisponivel.'],404);
+        if ((int)$station['hull_hp']<1) mpResponse(['error'=>'Terminal offline: estacao desativada.'],409);
+
+        $pdo->beginTransaction();
+        $shipQuery=$pdo->prepare('SELECT id,pos_x,pos_z,hull_hp,ship_class FROM ships WHERE user_id=? AND is_active=1 LIMIT 1 FOR UPDATE');
+        $shipQuery->execute([$userId]);
+        $ship=$shipQuery->fetch(PDO::FETCH_ASSOC);
+        if (!$ship || (int)$ship['hull_hp']<1) { $pdo->rollBack(); mpResponse(['error'=>'Sua nave nao esta operacional.'],409); }
+        if ($ship['ship_class']==='freighter') { $pdo->rollBack(); mpResponse(['error'=>'O cargueiro Atlas nao pode receber armamento.'],409); }
+        if (hypot((float)$ship['pos_x']-(float)$station['pos_x'],(float)$ship['pos_z']-(float)$station['pos_z'])>2200) { $pdo->rollBack(); mpResponse(['error'=>'Aproxime-se da estacao para comprar.'],409); }
+
+        $pulseQuery=$pdo->prepare("SELECT 1 FROM ship_equipment se JOIN equipment e ON e.id=se.equipment_id WHERE se.ship_id=? AND e.code='pulse_cannon' AND se.quantity>0 LIMIT 1 FOR UPDATE");
+        $pulseQuery->execute([(int)$ship['id']]);
+        if (!$pulseQuery->fetchColumn()) { $pdo->rollBack(); mpResponse(['error'=>'Instale um canhao de pulso antes da melhoria.'],409); }
+        $upgradeQuery=$pdo->prepare("SELECT 1 FROM ship_equipment se JOIN equipment e ON e.id=se.equipment_id WHERE se.ship_id=? AND e.code='pulse_capacitor_mk2' AND se.quantity>0 LIMIT 1 FOR UPDATE");
+        $upgradeQuery->execute([(int)$ship['id']]);
+        if ($upgradeQuery->fetchColumn()) { $pdo->rollBack(); mpResponse(['error'=>'Sua nave ja possui o capacitor MK-II.'],409); }
+        $walletQuery=$pdo->prepare('SELECT credits FROM users WHERE id=? FOR UPDATE');
+        $walletQuery->execute([$userId]);
+        $wallet=(int)$walletQuery->fetchColumn();
+        if ($wallet<80) { $pdo->rollBack(); mpResponse(['error'=>'O capacitor MK-II custa 80 CR.'],409); }
+        $equipmentQuery=$pdo->prepare("SELECT id FROM equipment WHERE code='pulse_capacitor_mk2' AND is_available=1 LIMIT 1");
+        $equipmentQuery->execute();
+        $equipmentId=(int)$equipmentQuery->fetchColumn();
+        if (!$equipmentId) { $pdo->rollBack(); mpResponse(['error'=>'Melhoria ausente do catalogo do servidor.'],503); }
+
+        $pdo->prepare('UPDATE users SET credits=credits-80 WHERE id=?')->execute([$userId]);
+        $pdo->prepare('INSERT INTO ship_equipment (ship_id,equipment_id,quantity,ammo_current,is_equipped) VALUES (?,?,1,0,0)')->execute([(int)$ship['id'],$equipmentId]);
+        $pdo->commit();
+        mpResponse(['ok'=>true,'upgraded'=>true,'credits'=>$wallet-80]);
     }
 
     if ($action === 'station-bank') {
@@ -1652,7 +1701,7 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
     if ($action === 'players') {
         $pdo->prepare('UPDATE users SET last_seen_at = NOW() WHERE id = ?')->execute([$userId]);
         $playersQuery = $pdo->prepare(
-            "SELECT u.id AS user_id, u.username, s.ship_name, s.ship_class, s.fuel_units, s.hull_hp, s.pos_x AS x, s.pos_y AS y, s.pos_z AS z, s.heading AS yaw,
+            "SELECT u.id AS user_id, u.username, s.ship_name, s.ship_class, s.fuel_units, s.hull_hp, s.pos_x AS x, s.pos_z AS z, s.heading AS yaw,
                     EXISTS(SELECT 1 FROM ship_equipment se JOIN equipment e ON e.id=se.equipment_id WHERE se.ship_id=s.id AND se.is_equipped=1 AND se.quantity>0 AND e.equipment_type=1) AS pk
              FROM users u JOIN ships s ON s.user_id = u.id AND s.is_active = 1
              WHERE u.id <> ? AND NOT EXISTS (SELECT 1 FROM ship_crew crew_self WHERE crew_self.copilot_id=? AND crew_self.captain_id=u.id AND crew_self.status='active') AND u.is_active = 1 AND s.hull_hp > 0 AND s.docked_station_id IS NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 20 SECOND)"
@@ -1660,7 +1709,7 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
         $playersQuery->execute([$userId,$userId]);
         $players = array_map(static fn($row) => [
             'id' => (int)$row['user_id'], 'username' => $row['username'], 'name' => $row['ship_name'], 'shipClass' => $row['ship_class'],
-            'x' => (float)$row['x'], 'y' => (float)$row['y'], 'z' => (float)$row['z'], 'yaw' => (float)$row['yaw'], 'fuel' => (float)$row['fuel_units'], 'hull' => (int)$row['hull_hp'], 'pk' => (bool)$row['pk']
+            'x' => (float)$row['x'], 'y' => 0.0, 'z' => (float)$row['z'], 'yaw' => (float)$row['yaw'], 'fuel' => (float)$row['fuel_units'], 'hull' => (int)$row['hull_hp'], 'pk' => (bool)$row['pk']
         ], $playersQuery->fetchAll());
         mpResponse(['players' => $players, 'count' => count($players)]);
     }
@@ -1671,5 +1720,3 @@ require_once __DIR__ . '/src/Controllers/UserLayoutController.php';
     error_log('Multiplayer: ' . $error->getMessage());
     mpResponse(['error' => 'NÃ£o foi possÃ­vel atualizar o multiplayer. Confira se o banco nave estÃ¡ instalado.'], 503);
 }
-
-

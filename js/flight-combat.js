@@ -2,11 +2,27 @@
 (() => {
   'use strict';
   const model = window.NaveStarFlight;
-  const input = { held: new Set(), stickX: 0, stickY: 0, mouseX: 0, mouseY: 0, mouseId: null };
+  const input = new window.NaveStarInputManager();
   const motion = { turn: 0, lift: 0, boost: 100 };
   const triggers = new Map(), lastShot = new Map(), busy = new Set(), beams = [], bursts = [];
   let lock = null, hitUntil = 0, lastHud = 0, lastSync = 0, previousHull = shipHull, notice = '', noticeUntil = 0;
   const surface = document.querySelector('#space');
+  const profiles = new Set(['arcade', 'simulation', 'legacy']);
+  let profile = 'arcade';
+  try {
+    const savedProfile = localStorage.getItem('navestar-flight-profile');
+    if (profiles.has(savedProfile)) profile = savedProfile;
+  } catch {}
+  let analogDeadzone = .1;
+  try {
+    const savedDeadzoneValue = localStorage.getItem('navestar-analog-deadzone');
+    if (savedDeadzoneValue !== null) {
+      const savedDeadzone = Number(savedDeadzoneValue);
+      if (Number.isFinite(savedDeadzone)) analogDeadzone = model.clamp(savedDeadzone, 0, .35);
+    }
+  } catch {}
+  const applyAnalogDeadzone = value => model.deadzone(value, analogDeadzone);
+  let assist = profile !== 'simulation';
   const hud = document.createElement('div');
   hud.className = 'flight-hud';
   hud.innerHTML = `<div class="flight-reticle" aria-hidden="true"><i></i><b>×</b></div>
@@ -14,23 +30,52 @@
     <div class="flight-contact" hidden><span data-kind></span><strong data-name></strong><span data-distance></span><div class="flight-hp"><i></i></div><small data-lock-hint></small><button type="button" data-unlock aria-label="Liberar alvo">×</button></div>
     <div class="flight-notice" role="status" aria-live="polite"></div>
     <div class="flight-tools"><button type="button" data-next title="Selecionar próximo alvo · T">◎ ALVO <small>T</small></button><button type="button" data-help aria-expanded="false">? CONTROLES</button></div>
-    <div class="flight-help" hidden><strong>PILOTAGEM E COMBATE</strong><p class="flight-help-desktop">W / S: acelerar / reduzir · A / D: desviar lateralmente<br>Setas: virar e subir / descer<br>Segure o botão direito e mova o mouse para pilotar.<br>Botão esquerdo ou Espaço: segure para atirar<br>Shift: boost · X: freio · T: próximo alvo · C: centralizar<br>F2–F4: armas adicionais · E: mineração</p><p class="flight-help-touch">Joystick esquerdo: virar e subir / descer.<br>Use + / − para controlar a velocidade.<br>Segure ATIRAR e manobre com o outro dedo.<br>BOOST: acelerar · FREAR: parar · ALVO: trocar alvo.<br>Toque em uma nave ou asteroide para selecionar.</p><p>Alinhe a mira com o alvo. O auxílio corrige apenas pequenos desvios. Tiros fora da mira também consomem munição.</p></div>
+    <div class="flight-help" hidden><strong>PILOTAGEM E COMBATE</strong>
+    <p><label>Qualidade gráfica <select data-quality><option value="auto">Automática</option><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="ultra">Ultra</option></select></label></p>
+    <button type="button" class="flight-tutorial-start" data-tutorial>Iniciar tutorial</button>
+    <p class="flight-help-desktop"><label>Perfil <select data-profile><option value="arcade">Arcade</option><option value="simulation">Simulação</option><option value="legacy">Legado</option></select></label><br>
+    W / S ou ↑ / ↓: acelerar / reduzir · ← / →: virar<br>
+    Arcade e Simulação: A / D viram · Q / E deslocam lateralmente · F interage<br>
+    Legado: A / D deslocam lateralmente · E minera<br>
+    Botão direito + mouse horizontal: virar · Alt + arrastar: olhar ao redor<br>
+    Espaço ou botão esquerdo: atirar · F2–F4: armas adicionais<br>
+    Shift: boost · X: freio · T: próximo alvo · R: nave mais próxima<br>
+    B: piloto automático · C: centralizar · G: assistência · V: câmera</p>
+    <p class="flight-help-gamepad">Gamepad padrao: eixo esquerdo pilota; A dispara; B arma secundaria; X boost; Y freia; LB/RB deslocam lateralmente; cima seleciona alvo; baixo interage.</p>
+    <p class="flight-help-touch">Joystick: vire na horizontal e ajuste a velocidade na vertical.<br>
+    Segure ATIRAR ou BOOST com outro dedo enquanto manobra. Use FREAR para parar.</p></div>
     <div class="flight-throttle"><button type="button" data-throttle="-1" aria-label="Reduzir velocidade">−</button><span>VELOCIDADE<br><b data-throttle-value>0</b></span><button type="button" data-throttle="1" aria-label="Acelerar">+</button><button type="button" data-boost-button>BOOST</button></div>`;
   document.body.appendChild(hud);
   document.body.classList.add('flight-redesign');
   function say(message) { notice = combatMessage = message; noticeUntil = performance.now() + 3200; }
   function blocked() {
     return document.hidden || shipHull <= 0 || window.crewDocked || window.dockingRequested || dockingCinematic.active || pilotCabinAutopilot ||
-      !!document.querySelector('#communicationsHub.open,#stationScreen.open,.crew-interior.open,.passenger-cabin.open,.combat-overlay.open,#pilotOverlay.open,#friendsPanel.open,.mc-pop.open,.mc-menu.open,.flight-help:not([hidden])');
+      !!document.querySelector('#communicationsHub.open,#stationScreen.open,.crew-interior.open,.passenger-cabin.open,.combat-overlay.open,#pilotOverlay.open,#friendsPanel.open,.mc-pop.open,.mc-menu.open,.mc-layout-editor.open,.flight-help:not([hidden])');
   }
   function belongsToStationWalk(event) {
     return ['KeyW','KeyA','KeyS','KeyD'].includes(event.code) && !!document.querySelector('.crew-interior.open');
   }
   function canPilot() { return !blocked() && window.crewRole !== 'copilot' && window.crewRole !== 'passenger' && !window.tractorSystem?.isBeingTowed; }
   function canFire() { return !blocked() && window.crewRole !== 'passenger' && !window.tractorSystem?.isBeingTowed; }
+  function currentInputContext() {
+    if (window.crewRole === 'passenger') return 'PASSENGER';
+    if (window.crewRole === 'copilot') return 'COPILOT';
+    if (window.crewDocked || window.dockingRequested || dockingCinematic.active || document.querySelector('.crew-interior.open')) return 'STATION';
+    if (document.querySelector('#communicationsHub.open')) return 'CHAT';
+    if (document.querySelector('#stationScreen.open')) return 'MARKET';
+    if (document.querySelector('.passenger-cabin.open')) return 'PASSENGER';
+    if (document.querySelector('.mc-menu.open')) return 'MAP';
+    const active = document.activeElement;
+    if (active?.closest?.('input,textarea,select,[contenteditable="true"]')) {
+      return active.closest?.('#communicationsHub') ? 'CHAT' : 'SETTINGS';
+    }
+    if (hud.querySelector('.flight-help:not([hidden])')) return 'SETTINGS';
+    if (blocked()) return 'MODAL';
+    return lock ? 'COMBAT' : 'FLIGHT';
+  }
   function release() {
-    input.held.clear(); input.stickX = input.stickY = input.mouseX = input.mouseY = 0; input.mouseId = null;
-    triggers.clear(); motion.turn = motion.lift = 0;
+    input.releaseAll();
+    triggers.clear(); motion.turn = motion.lift = motion.strafe = 0;
     hud.querySelectorAll('.pressed').forEach(node => node.classList.remove('pressed'));
   }
   function manual() {
@@ -120,15 +165,56 @@
   }
   hud.querySelector('[data-next]').addEventListener('click', cycle);
   hud.querySelector('[data-unlock]').addEventListener('click', () => select(null));
+  const profileControl = hud.querySelector('[data-profile]');
+  profileControl.value = profile;
+  profileControl.addEventListener('change', () => {
+    if (!profiles.has(profileControl.value)) return;
+    profile = profileControl.value;
+    assist = profile !== 'simulation';
+    release();
+    try { localStorage.setItem('navestar-flight-profile', profile); } catch {}
+  });
+  const qualityControl = hud.querySelector('[data-quality]');
+  try { qualityControl.value = localStorage.getItem('navestar-graphics') ?? 'auto'; } catch {}
+  qualityControl.addEventListener('change', () => {
+    try { localStorage.setItem('navestar-graphics', qualityControl.value); } catch {}
+    window.dispatchEvent(new CustomEvent('navestar:graphics', { detail: qualityControl.value }));
+  });
+  hud.querySelector('[data-tutorial]').addEventListener('click', () => {
+    hud.querySelector('.flight-help').hidden = true;
+    hud.querySelector('[data-help]').setAttribute('aria-expanded', 'false');
+    release();
+    window.dispatchEvent(new Event('navestar:tutorial'));
+  });
   hud.querySelector('[data-help]').addEventListener('click', event => {
     const help = hud.querySelector('.flight-help'); help.hidden = !help.hidden; release();
     event.currentTarget.setAttribute('aria-expanded', String(!help.hidden));
   });
-  hud.querySelectorAll('[data-throttle]').forEach(button => holdButton(button, id => { input.held.add('throttle:' + id + ':' + button.dataset.throttle); manual(); }, id => {
-    for (const key of input.held) if (key.startsWith('throttle:' + id + ':')) input.held.delete(key);
+  hud.querySelectorAll('[data-throttle]').forEach(button => holdButton(button, id => { input.press('throttle:' + id + ':' + button.dataset.throttle); manual(); }, id => {
+    for (const key of input.held) if (key.startsWith('throttle:' + id + ':')) input.release(key);
   }));
-  holdButton(hud.querySelector('[data-boost-button]'), id => { input.held.add('boost:' + id); manual(); }, id => input.held.delete('boost:' + id));
-  const controlledCodes = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space','KeyX','KeyC','KeyT','F2','F3','F4']);
+  holdButton(hud.querySelector('[data-boost-button]'), id => { input.press('boost:' + id); manual(); }, id => input.release('boost:' + id));
+  const controlledCodes = new Set(['KeyW','KeyS','KeyA','KeyD','KeyQ','KeyE','KeyF','KeyR','KeyB','KeyG','KeyV','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space','KeyX','KeyC','KeyT','F2','F3','F4']);
+  const flightActions = {
+    KeyT: cycle,
+    KeyC() { cameraYaw = cameraPitch = cameraYawTarget = cameraPitchTarget = 0; },
+    KeyR() {
+      const targets = contacts().filter(contact => contact.type === 'ship');
+      select(targets.sort((a, b) => dist3(player, a.body) - dist3(player, b.body))[0] ?? null);
+    },
+    KeyB() { if (canPilot()) document.querySelector('#routeGo')?.click(); },
+    KeyV() { if (canPilot()) cycleFlightView(); },
+    KeyF() {
+      if (!canPilot()) return;
+      const dock = document.querySelector('.station-access.visible #dockButton:not(:disabled)');
+      if (dock) dock.click();
+      else startMining();
+    },
+    KeyG() {
+      assist = !assist;
+      say(assist ? 'Assistência de voo ativa.' : 'Assistência de voo suspensa.');
+    }
+  };
   window.addEventListener('keydown', event => {
     if (belongsToStationWalk(event)) return;
     if (event.code === 'Escape') {
@@ -138,43 +224,80 @@
     }
     const editable = event.target?.closest?.('input,textarea,select,[contenteditable="true"]');
     if (editable) { if (controlledCodes.has(event.code) || event.code === 'KeyE') event.stopImmediatePropagation(); return; }
-    if (event.code === 'KeyE' && !canFire()) { event.stopImmediatePropagation(); return; }
+    if (event.code === 'KeyE' && profile === 'legacy' && canFire()) return;
     if (!controlledCodes.has(event.code)) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (!canFire()) return;
-    input.held.add(event.code);
-    if (event.code === 'KeyT' && !event.repeat) cycle();
-    if (event.code === 'KeyC') { cameraYaw = cameraPitch = cameraYawTarget = cameraPitchTarget = 0; }
+    const action = flightActions[event.code];
+    if (action) {
+      if (!event.repeat) {
+        if (event.code === 'KeyF') input.pulse('interact');
+        else if (event.code === 'KeyT') input.pulse('targetNext');
+        else action();
+      }
+      return;
+    }
+    input.press(event.code);
     if (event.code === 'Space' || /^F[234]$/.test(event.code)) {
       const index = event.code === 'Space' ? 0 : Number(event.code.slice(1)) - 1;
       triggers.set(event.code, index); if (!event.repeat) fire(index);
-    } else if (!['KeyT','KeyC'].includes(event.code)) manual();
+    } else manual();
   }, true);
   window.addEventListener('keyup', event => {
     if (!controlledCodes.has(event.code)) return;
-    input.held.delete(event.code); triggers.delete(event.code);
+    input.release(event.code); triggers.delete(event.code);
     if (belongsToStationWalk(event) || ['KeyW','KeyA','KeyS','KeyD'].includes(event.code)) return;
     event.stopImmediatePropagation();
   }, true);
   surface.addEventListener('contextmenu', event => event.preventDefault());
   surface.addEventListener('pointerdown', event => {
-    if (event.pointerType === 'touch' || !canFire()) return;
+    if (!canFire()) return;
+    if (event.pointerType === 'touch') {
+      const rect = surface.getBoundingClientRect();
+      if (canPilot() && input.cameraPointer == null && event.clientX > rect.left + rect.width * .55) {
+        input.cameraPointer = event.pointerId;
+        input.cameraPointerX = event.clientX;
+        input.cameraDragMoved = false;
+        surface.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
     event.preventDefault(); event.stopImmediatePropagation(); surface.setPointerCapture(event.pointerId);
+    if (event.altKey && canPilot()) {
+      input.cameraPointer = event.pointerId;
+      input.cameraPointerX = event.clientX;
+      input.cameraDragMoved = false;
+      return;
+    }
     if (event.button === 0) { triggers.set('mouse:' + event.pointerId, 0); fire(0); }
     if (event.button === 2 && canPilot()) { input.mouseId = event.pointerId; manual(); }
   }, true);
   surface.addEventListener('pointermove', event => {
+    if (input.cameraPointer === event.pointerId) {
+      const movement = event.clientX - input.cameraPointerX;
+      if (!input.cameraDragMoved && Math.abs(movement) < 6) return;
+      input.cameraDragMoved = true;
+      const yaw = cameraYawTarget - movement * .006;
+      cameraYawTarget = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+      input.cameraPointerX = event.clientX;
+      return;
+    }
     if (input.mouseId !== event.pointerId) return;
     const rect = surface.getBoundingClientRect();
-    input.mouseX = model.clamp((event.clientX - rect.left - rect.width / 2) / (rect.width * .32), -1, 1);
-    input.mouseY = model.clamp((rect.height / 2 - event.clientY + rect.top) / (rect.height * .32), -1, 1);
+    input.setMouseYaw(model.clamp((event.clientX - rect.left - rect.width / 2) / (rect.width * .32), -1, 1));
   }, true);
   for (const type of ['pointerup','pointercancel','lostpointercapture']) surface.addEventListener(type, event => {
+    if (input.cameraPointer === event.pointerId) input.cameraPointer = null;
     triggers.delete('mouse:' + event.pointerId);
-    if (input.mouseId === event.pointerId) { input.mouseId = null; input.mouseX = input.mouseY = 0; }
+    if (input.mouseId === event.pointerId) { input.mouseId = null; input.setMouseYaw(0); }
   }, true);
   // Clicks select contacts; other clicks remain available for stations and salvage.
   surface.addEventListener('click', event => {
+    if (input.cameraDragMoved) {
+      input.cameraDragMoved = false;
+      event.stopImmediatePropagation();
+      return;
+    }
     const rect = surface.getBoundingClientRect(), x = (event.clientX - rect.left) * W / rect.width, y = (event.clientY - rect.top) * H / rect.height;
     if (!canFire()) return;
     const found = contacts().map(item => ({ ...item, point: project({ ...item.body, r: item.radius }) })).filter(item => item.point && Math.hypot(item.point.x - x, item.point.y - y) < Math.max(28, item.point.r)).sort((a,b) => a.point.z - b.point.z)[0];
@@ -185,11 +308,11 @@
     const button = event.target.closest?.('.flight-fire,.mc-fire,#mcBrake,#flightBrake');
     if (!button || button.disabled || event.button !== 0 || !canFire()) return;
     event.preventDefault(); event.stopImmediatePropagation(); button.setPointerCapture(event.pointerId);
-    if (button.matches('#mcBrake,#flightBrake')) { input.held.add('brake:' + event.pointerId); manual(); }
+    if (button.matches('#mcBrake,#flightBrake')) { input.press('brake:' + event.pointerId); manual(); }
     else { const index = Number(button.dataset.weaponIndex) || 0; triggers.set('button:' + event.pointerId, index); fire(index); }
   }, true);
   for (const type of ['pointerup','pointercancel','lostpointercapture']) document.addEventListener(type, event => {
-    triggers.delete('button:' + event.pointerId); input.held.delete('brake:' + event.pointerId);
+    triggers.delete('button:' + event.pointerId); input.release('brake:' + event.pointerId);
   }, true);
   document.addEventListener('click', event => {
     const reloadButton = event.target.closest?.('#buyAmmo');
@@ -219,13 +342,15 @@
   window.addEventListener('blur', release);
   document.addEventListener('visibilitychange', release);
   window.addEventListener('navestar:pilot-cabin-enter', release);
-  function tick(now, dt) {
+  function tick(now) {
+    input.setContext(currentInputContext());
     const suspended = blocked();
     hud.hidden = suspended && !hud.querySelector('.flight-help:not([hidden])');
     if (suspended) { release(); return; }
     if (shipHull < previousHull) { document.body.classList.add('flight-damaged'); setTimeout(() => document.body.classList.remove('flight-damaged'), 220); say('Impacto recebido · casco ' + shipHull + '%'); }
     previousHull = shipHull;
-    for (const index of new Set(triggers.values())) fire(index);
+    const flightInput = input.sample({ profile, triggers, deadzone: applyAnalogDeadzone });
+    for (const index of flightInput.weaponGroups) fire(index);
     if (lock && !currentLock()) select(null);
     if (now - lastSync > 900 && positionReady && (player.speed > 0 || Math.abs(motion.turn) + Math.abs(motion.lift) > .01)) { lastSync = now; savePosition(); }
     if (now - lastHud < 90) return;
@@ -249,17 +374,16 @@
     }
   }
   function step(dt) {
+    input.setContext(currentInputContext());
+    const flightInput = input.sample({ profile, triggers, deadzone: applyAnalogDeadzone });
+    if (flightInput.interact) flightActions.KeyF();
+    if (flightInput.targetNext) flightActions.KeyT();
     if (!canPilot()) return;
-    const held = input.held, anyPrefix = prefix => [...held].some(key => key.startsWith(prefix));
-    const yaw = (held.has('ArrowRight') ? 1 : 0) - (held.has('ArrowLeft') ? 1 : 0) + model.deadzone(input.stickX) + model.deadzone(input.mouseX);
-    const pitch = (held.has('ArrowUp') ? 1 : 0) - (held.has('ArrowDown') ? 1 : 0) - model.deadzone(input.stickY) + model.deadzone(input.mouseY);
-    const throttle = (held.has('KeyW') || anyPrefix('throttle:') && [...held].some(key => key.endsWith(':1')) ? 1 : 0) - (held.has('KeyS') || [...held].some(key => key.endsWith(':-1')) ? 1 : 0);
     Object.assign(motion, { yaw: player.yaw, pitch: player.pitch, speed: player.speed });
-    const movement = model.step(motion, { yaw, pitch, throttle, strafe: (held.has('KeyD') ? 1 : 0) - (held.has('KeyA') ? 1 : 0), brake: held.has('KeyX') || anyPrefix('brake:'), boost: held.has('ShiftLeft') || held.has('ShiftRight') || anyPrefix('boost:'), fuel: fuelUnits > .001 }, dt / 60);
+    const movement = model.step(motion, { ...flightInput, assist, shipClass, fuel: fuelUnits > .001 }, dt / 60);
     Object.assign(player, { yaw: motion.yaw, pitch: motion.pitch, speed: motion.speed });
-    cameraYawTarget = cameraPitchTarget = 0;
     shipBank = window.shipFlightEffects?.updateBank(motion.turn * .65, dt) ?? -motion.turn * .15;
-    window.shipFlightEffects?.setStrafe((held.has('KeyD') ? 1 : 0) - (held.has('KeyA') ? 1 : 0), fuelUnits > 0);
+    window.shipFlightEffects?.setStrafe(flightInput.strafe, fuelUnits > 0);
     moveShip(movement.x, movement.z, movement.y);
   }
   function draw(now) {
@@ -287,7 +411,14 @@
     }
     for(let i=bursts.length-1;i>=0;i--){const b=bursts[i],t=(now-b.born)/(b.destroyed?1000:300);if(t>=1){bursts.splice(i,1);continue;}ctx.save();ctx.globalAlpha=1-t;ctx.strokeStyle='#ffd497';ctx.lineWidth=2;ctx.beginPath();ctx.arc(b.x,b.y,4+t*(b.destroyed?95:20),0,Math.PI*2);ctx.stroke();for(let n=0;n<12;n++){const a=n*Math.PI/6+b.seed,r=t*(b.destroyed?140:32);ctx.fillStyle=n%2?'#ff986b':'#fff0ce';ctx.fillRect(b.x+Math.cos(a)*r,b.y+Math.sin(a)*r,3,3);}ctx.restore();}
   }
-  window.flightCombat = { tick, step, draw, fire, release, cycle, select, setStick(x,y) { input.stickX=x; input.stickY=y; if(Math.hypot(x,y)>.1)manual(); } };
+  window.flightCombat = {
+    tick, step, draw, fire, release, cycle, select,
+    get boostCharge() { return motion.boost; },
+    get targetId() { return lock?.id ?? null; },
+    setStick(x,y) { input.setStick(x,y); if(Math.hypot(x,y)>.1)manual(); },
+    setDeadzone(value) { const number=Number(value); if(!Number.isFinite(number))return analogDeadzone; analogDeadzone=model.clamp(number,0,.35); try{localStorage.setItem('navestar-analog-deadzone',String(analogDeadzone))}catch{} return analogDeadzone; },
+    get deadzone() { return analogDeadzone; }
+  };
   window.attackRemoteShip = (id, kind) => { const contact=contacts().find(item=>item.type==='ship'&&item.id===Number(id)); select(contact); closeProfile(); return fire(Math.max(0,weaponSystem.mounts.findIndex(m=>m.kind===kind))); };
   document.querySelector('#mcCenter')?.addEventListener('click',()=>{cameraYaw=cameraPitch=cameraYawTarget=cameraPitchTarget=0;});
 })();

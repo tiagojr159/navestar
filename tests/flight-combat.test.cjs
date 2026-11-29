@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const model = require('../js/flight-model.js');
+const InputManager = require('../js/game/adapters/InputManager.js');
 
 const initial = () => ({ yaw:0, pitch:0, speed:0, turn:0, lift:0, boost:100 });
 const controls = extra => ({ yaw:0, pitch:0, throttle:0, strafe:0, brake:false, boost:false, fuel:true, ...extra });
@@ -17,11 +18,11 @@ test('flight travels consistently at 30, 60 and 120 fps', () => {
   assert.ok(Math.abs(a.z-b.z)/Math.abs(b.z)<.005);
   assert.ok(Math.abs(c.z-b.z)/Math.abs(b.z)<.005);
 });
-test('analog direction changes heading and altitude without setting throttle', () => {
+test('analog steering changes heading while vertical steering is ignored', () => {
   const ship=initial();ship.speed=10;
   let y=0;
   for(let i=0;i<60;i++)y+=model.step(ship,controls({yaw:.5,pitch:.5}),1/60).y;
-  assert.ok(ship.yaw>.5 && ship.yaw<1);assert.ok(ship.pitch>.5);assert.ok(y>0);assert.equal(ship.speed,10);
+  assert.ok(ship.yaw>.5 && ship.yaw<1);assert.equal(ship.pitch,0);assert.equal(y,0);assert.equal(ship.speed,10);
   const before=ship.yaw;
   for(let i=0;i<60;i++)model.step(ship,controls(),1/60);
   assert.ok(ship.yaw-before<.1,'assist damps rotation when controls are released');
@@ -43,11 +44,11 @@ test('boost depletes, then recharges before activating again', () => {
   }
   assert.ok(exhausted&&recharged);
 });
-test('aim rejects targets behind, outside the cone, above the ray or out of range', () => {
+test('aim uses horizontal range and rejects targets behind or outside the cone', () => {
   const p={x:0,y:0,z:0},dir=model.forward(0);
   assert.equal(model.aim(p,dir,{x:0,y:0,z:-1000}).hit,true);
-  for(const target of [{x:0,y:0,z:1000},{x:300,y:0,z:-1000},{x:0,y:300,z:-1000},{x:0,y:0,z:-25001}])assert.equal(model.aim(p,dir,target).hit,false);
-  assert.equal(model.aim(p,model.forward(0,Math.PI/4),{x:0,y:1000,z:-1000}).hit,true);
+  for(const target of [{x:0,y:0,z:1000},{x:300,y:0,z:-1000},{x:0,y:300,z:0},{x:0,y:0,z:-25001}])assert.equal(model.aim(p,dir,target).hit,false);
+  assert.equal(model.aim(p,dir,{x:0,y:1000,z:-1000}).hit,true);
 });
 
 // Run the actual integration controller without a renderer, server or live player data.
@@ -62,6 +63,7 @@ function environment(multiplayer=false) {
     nodes.set(name,value);return value;
   }
   const context={console,Map,Set,Math,Number,Promise,setTimeout(){},performance:{now:()=>time},NaveStarFlight:model,
+    NaveStarInputManager:InputManager,
     player:{x:0,y:0,z:0,yaw:0,pitch:0,speed:0},shipHull:100,shipClass:'explorer',fuelUnits:1000,positionReady:false,
     remoteShips:[],bodies:[],destroyedAsteroids:new Set(),asteroidEffects:new Map(),asteroidDamage:{},
     weaponSystem:{installed:true,mounts:[{kind:'pulse',damage:25,ammo:10}]},multiplayerEnabled:multiplayer,
@@ -71,7 +73,7 @@ function environment(multiplayer=false) {
     W:1000,H:700,dist3:(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),fmt:Math.round,
     project:body=>({x:500,y:350,r:body.r,z:1000}),renderFireControls(){},closeProfile(){},pollCombatWorld(){},savePosition(){},
     destroyAsteroid(id){context.destroyedAsteroids.add(id);},moveShip(x,z,y){context.player.x+=x;context.player.y+=y;context.player.z+=z;},
-    document:{hidden:false,body:node('body'),createElement:()=>node('hud'),querySelector(selector){return selector.includes('.crew-interior.open')?(modal?node('modal'):null):node(selector);},addEventListener:(type,fn)=>node('document').addEventListener(type,fn)},
+    document:{hidden:false,body:node('body'),createElement:()=>node('hud'),querySelector(selector){if(selector.includes('.crew-interior.open'))return modal?node('modal'):null;if(['#communicationsHub.open','#stationScreen.open','.passenger-cabin.open','.mc-menu.open'].includes(selector))return null;return node(selector);},addEventListener:(type,fn)=>node('document').addEventListener(type,fn)},
     addEventListener:(type,fn)=>node('window').addEventListener(type,fn)};
   context.window=context;context.document.querySelector=((original)=>selector=>selector.includes('.crew-interior.open')?(modal?node('modal'):null):original(selector))(context.document.querySelector);
   vm.createContext(context);vm.runInContext(fs.readFileSync(require.resolve('../js/flight-combat.js'),'utf8'),context);
@@ -118,7 +120,9 @@ test('server miss and failure cannot damage a ship; a later confirmed kill remov
 });
 test('analog release and text entry never leave a steering command active', () => {
   const env=environment(),c=env.c;
-  c.flightCombat.setStick(.5,-.5);c.flightCombat.step(1);assert.ok(c.player.yaw>0&&c.player.pitch>0);
+  c.flightCombat.setStick(.5,-.5);c.flightCombat.step(1);
+  assert.ok(c.player.yaw>0 && c.player.speed>0);
+  assert.equal(c.player.pitch,0);assert.equal(c.player.y,0);
   c.flightCombat.setStick(0,0);c.flightCombat.release();const before=c.player.yaw;
   c.flightCombat.step(1);assert.equal(c.player.yaw,before);
   const speed=c.player.speed;

@@ -68,8 +68,15 @@
       .replace(/^(\d+)\?$/, '$1\u00D7');
   }
 
+  const rawText = 'script,style,textarea';
+  function repairText(node) {
+    if (!node.parentElement || node.parentElement.closest(rawText)) return;
+    const after = repair(node.nodeValue);
+    if (after !== node.nodeValue) node.nodeValue = after;
+  }
+
   function repairElement(element) {
-    if (element.matches?.('script,style,textarea')) return;
+    if (element.matches?.(rawText)) return;
     for (const attr of ['aria-label','title','placeholder']) {
       if (element.hasAttribute(attr)) {
         const before = element.getAttribute(attr), after = repair(before);
@@ -77,10 +84,8 @@
       }
     }
     for (const child of element.childNodes) {
-      if (child.nodeType === Node.TEXT_NODE) {
-        const after = repair(child.nodeValue);
-        if (after !== child.nodeValue) child.nodeValue = after;
-      } else if (child.nodeType === Node.ELEMENT_NODE) repairElement(child);
+      if (child.nodeType === Node.TEXT_NODE) repairText(child);
+      else if (child.nodeType === Node.ELEMENT_NODE) repairElement(child);
     }
     if (element.id === 'scan') element.firstChild && (element.firstChild.nodeValue = '\u2315  VARREDURA');
     if (element.id === 'full') element.textContent = '\u26F6';
@@ -93,14 +98,10 @@
   repairElement(document.documentElement);
   new MutationObserver(records => {
     for (const record of records) {
-      if (record.type === 'characterData') {
-        const after = repair(record.target.nodeValue);
-        if (after !== record.target.nodeValue) record.target.nodeValue = after;
-      } else for (const node of record.addedNodes) {
-        if (node.nodeType === Node.TEXT_NODE) {
-          const after = repair(node.nodeValue);
-          if (after !== node.nodeValue) node.nodeValue = after;
-        } else if (node.nodeType === Node.ELEMENT_NODE) repairElement(node);
+      if (record.type === 'characterData') repairText(record.target);
+      else for (const node of record.addedNodes) {
+        if (node.nodeType === Node.TEXT_NODE) repairText(node);
+        else if (node.nodeType === Node.ELEMENT_NODE) repairElement(node);
       }
     }
   }).observe(document.documentElement, {subtree:true,childList:true,characterData:true});

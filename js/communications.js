@@ -47,8 +47,8 @@
     pressed('[data-mute]',state.muted,state.muted?'Ativar microfone':'Silenciar microfone');pressed('[data-camera]',state.camera,state.camera?'Desativar câmera':'Ativar câmera');pressed('[data-screen]',state.sharing,state.sharing?'Parar compartilhamento':'Compartilhar tela');
     $call('[data-media-state]').textContent=done||incoming?'':state.sharing?'Compartilhando sua tela':state.camera?'Microfone e câmera em uso':state.muted?'Microfone silenciado':'Somente áudio';
     $call('[data-redial]').hidden=!done||!state.peerId;$call('[data-duration]').hidden=!state.startedAt;
-    if(incoming){callPanel.classList.remove('minimized');window.naveCallRingtone?.start();}else window.naveCallRingtone?.stop();
-    if(done){$call('.comms-devices').hidden=true;$call('[data-quality]').textContent='';$call('[data-play]').hidden=true;}
+    if(incoming){callPanel.classList.remove('minimized');restoreCallPosition();window.naveCallRingtone?.start();}else window.naveCallRingtone?.stop();
+    if(done){$call('.comms-devices').hidden=true;$call('[data-quality]').textContent='';$call('[data-play]').hidden=true;const video=$call('[data-remote]');if(document.pictureInPictureElement===video)document.exitPictureInPicture?.().catch(()=>{});}
   }
   function pressed(selector,value,label){const button=$call(selector);button.setAttribute('aria-pressed',String(value));button.setAttribute('aria-label',label);button.title=label;}
   function initials(name){return String(name||'P').trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase();}
@@ -56,8 +56,10 @@
     const video=$call('[data-remote]'),preview=$call('[data-local]'),audio=$call('[data-remote-audio]');
     if(audio.srcObject!==remote){audio.srcObject=remote;audio.muted=deafened;if(remote)audio.play().catch(()=>{$call('[data-play]').hidden=false;});}
     // A single audio element plays the remote stream; both video elements stay muted.
-    video.srcObject=remote;video.hidden=!remote?.getVideoTracks().some(track=>track.readyState==='live'&&!track.muted);
-    preview.srcObject=local;preview.hidden=!local?.getVideoTracks().some(track=>track.readyState==='live'&&track.enabled);$call('.comms-self').hidden=preview.hidden;
+    if(video.srcObject!==remote)video.srcObject=remote;
+    video.hidden=!remote?.getVideoTracks().some(track=>track.readyState==='live'&&!track.muted);
+    if(preview.srcObject!==local)preview.srcObject=local;
+    preview.hidden=!local?.getVideoTracks().some(track=>track.readyState==='live'&&track.enabled);$call('.comms-self').hidden=preview.hidden;
     if(!video.hidden)video.play().catch(()=>{});if(!preview.hidden)preview.play().catch(()=>{});
   }
   const session=new core.CallSession({request,media:navigator.mediaDevices,Peer:window.RTCPeerConnection,Stream:window.MediaStream,setTimeout,clearTimeout,now:()=>Date.now(),onChange:callChange,onStream:streams,
@@ -150,9 +152,56 @@
   launcher.addEventListener('click',()=>hub.hidden?showHub():hideHub());
   document.addEventListener('click',event=>{const button=event.target.closest('[data-chat-user]');if(button){event.preventDefault();openChat(Number(button.dataset.chatUser),button.dataset.chatName);}},true);
   let actionBusy=false;
+  const callHead=$call('.comms-call-head');
+  const pipButton=document.createElement('button');
+  pipButton.type='button';
+  pipButton.className='comms-icon comms-pip';
+  pipButton.setAttribute('aria-label','Vídeo em janela flutuante');
+  pipButton.title='Vídeo em janela flutuante';
+  pipButton.textContent='↗';
+  pipButton.hidden=true;
+  $call('.comms-call-stage').append(pipButton);
+  const remoteVideo=$call('[data-remote]');
+  remoteVideo.addEventListener('loadedmetadata',()=>{
+    pipButton.hidden=!document.pictureInPictureEnabled||!remoteVideo.requestPictureInPicture;
+  });
+  pipButton.addEventListener('click',async()=>{
+    try {
+      if(document.pictureInPictureElement===remoteVideo)await document.exitPictureInPicture();
+      else await remoteVideo.requestPictureInPicture();
+    } catch(error) { $call('.comms-call-error').textContent=core.mediaError(error); }
+  });
+  let callDrag=null;
+  function positionCapsule(x,y){
+    const {width,height}=callPanel.getBoundingClientRect();
+    callPanel.style.left=Math.max(0, Math.min(x, innerWidth-width))+'px';
+    callPanel.style.top=Math.max(0, Math.min(y, innerHeight-height))+'px';
+    callPanel.style.right='auto';
+    callPanel.style.bottom='auto';
+  }
+  callHead.addEventListener('pointerdown',event=>{
+    if(!callPanel.classList.contains('minimized')||event.target.closest('button')||event.button!==0)return;
+    const {left,top}=callPanel.getBoundingClientRect();
+    callDrag={id:event.pointerId,x:event.clientX-left,y:event.clientY-top};
+    callHead.setPointerCapture(event.pointerId);
+  });
+  callHead.addEventListener('pointermove',event=>{
+    if(callDrag?.id===event.pointerId)positionCapsule(event.clientX-callDrag.x,event.clientY-callDrag.y);
+  });
+  for(const eventName of ['pointerup','pointercancel','lostpointercapture']){
+    callHead.addEventListener(eventName,event=>{if(callDrag?.id===event.pointerId)callDrag=null;});
+  }
+  function restoreCallPosition(){
+    for(const side of ['left','top','right','bottom'])callPanel.style[side]='';
+  }
+  window.addEventListener('resize',()=>{
+    if(!callPanel.classList.contains('minimized')||!callPanel.style.left)return;
+    const {left,top}=callPanel.getBoundingClientRect();
+    positionCapsule(left,top);
+  });
   callPanel.addEventListener('click',async event=>{
     const button=event.target.closest('button');if(!button)return;
-    if(button.matches('[data-minimize]')){const mini=callPanel.classList.toggle('minimized');button.setAttribute('aria-label',mini?'Restaurar chamada':'Minimizar chamada');return;}
+    if(button.matches('[data-minimize]')){const mini=callPanel.classList.toggle('minimized');if(!mini)restoreCallPosition();button.setAttribute('aria-label',mini?'Restaurar chamada':'Minimizar chamada');return;}
     if(button.matches('[data-dismiss]')){if(session.active())callPanel.classList.add('minimized');else callPanel.hidden=true;return;}
     if(button.matches('[data-end],[data-decline]')){await session.end(button.hasAttribute('data-decline')?'Chamada recusada.':'Chamada encerrada.',button.hasAttribute('data-decline')?'call-decline':'call-end');return;}
     if(actionBusy)return;actionBusy=true;
