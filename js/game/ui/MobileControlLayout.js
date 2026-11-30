@@ -22,6 +22,16 @@
     return controls;
   }
 
+  function clampControlCenter(x, y, viewportWidth, viewportHeight, controlWidth, controlHeight, margin = 8) {
+    const halfWidth = Math.max(0, Number(controlWidth) || 0) / 2;
+    const halfHeight = Math.max(0, Number(controlHeight) || 0) / 2;
+    const minX = Math.min(viewportWidth / 2, halfWidth + margin);
+    const minY = Math.min(viewportHeight / 2, halfHeight + margin);
+    const maxX = Math.max(viewportWidth / 2, viewportWidth - halfWidth - margin);
+    const maxY = Math.max(viewportHeight / 2, viewportHeight - halfHeight - margin);
+    return { x: clamp(Number(x) || 0, minX, maxX), y: clamp(Number(y) || 0, minY, maxY) };
+  }
+
   class MobileControlLayout {
     constructor({ container, menu, controls, getDeadzone, setDeadzone, onOpen } = {}) {
       this.container = container;
@@ -130,13 +140,21 @@
           ['position', 'left', 'right', 'top', 'bottom', 'transform'].forEach(key => { element.style[key] = ''; });
           continue;
         }
-        element.style.position = 'fixed';
-        element.style.left = (position.x * 100) + '%';
-        element.style.right = 'auto';
-        element.style.top = (position.y * 100) + '%';
-        element.style.bottom = 'auto';
-        element.style.transform = 'translate(-50%, -50%)';
+        const center = clampControlCenter(
+          position.x * root.innerWidth,
+          position.y * root.innerHeight,
+          root.innerWidth,
+          root.innerHeight,
+          element.offsetWidth,
+          element.offsetHeight
+        );
+        this.place(element, center.x + 'px', center.y + 'px');
       }
+    }
+
+    place(element, left, top) {
+      const properties = { position: 'fixed', left, top, right: 'auto', bottom: 'auto', transform: 'translate(-50%, -50%)' };
+      for (const [property, value] of Object.entries(properties)) element.style.setProperty(property, value, 'important');
     }
 
     refreshDeadzone() {
@@ -185,12 +203,7 @@
       const rect = element.getBoundingClientRect();
       const x = clamp(event.clientX - offsetX, rect.width / 2 + 8, root.innerWidth - rect.width / 2 - 8);
       const y = clamp(event.clientY - offsetY, rect.height / 2 + 8, root.innerHeight - rect.height / 2 - 8);
-      element.style.position = 'fixed';
-      element.style.left = x + 'px';
-      element.style.right = 'auto';
-      element.style.top = y + 'px';
-      element.style.bottom = 'auto';
-      element.style.transform = 'translate(-50%, -50%)';
+      this.place(element, x + 'px', y + 'px');
     }
 
     pointerUp(event) {
@@ -234,7 +247,7 @@
     }
   }
 
-  const api = { MobileControlLayout, normalizeDeadzone, normalizeLayout };
+  const api = { MobileControlLayout, clampControlCenter, normalizeDeadzone, normalizeLayout };
   root.NaveStarMobileControlLayout = MobileControlLayout;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -122,11 +122,18 @@ final class MigrationRunner
 
         $done = [];
         foreach ($migrations as $migration) {
-            if (strpos($migration['version'], '20261123_runtime_') === 0 || isset($applied[$migration['version']])) continue;
+            if (!self::isLegacyMigration($migration['version']) || isset($applied[$migration['version']])) continue;
             $this->record($migration['version'], hash_file('sha256', $migration['path']));
             $done[] = $migration['version'];
         }
         return $done;
+    }
+
+    public static function isLegacyMigration(string $version): bool
+    {
+        // Migrations introduced with the runner must execute after the legacy baseline.
+        // The dated runtime migrations and every later migration are deliberately excluded.
+        return strcmp($version, '20261123_') < 0;
     }
 
     private function record(string $version, string $checksum): void

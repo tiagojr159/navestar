@@ -44,6 +44,11 @@ test('gamepad axes and buttons use the same flight contract and require neutral 
   });
   assert.equal(input.sample({ deadzone: value => value }).targetNext, false, 'D-pad actions only fire on the press edge.');
 
+  buttons[13].pressed = true;
+  assert.equal(input.sample({ consumeActions: false }).interact, true);
+  assert.equal(input.sample().interact, true, 'Render polling preserves the action for physics.');
+  assert.equal(input.sample().interact, false);
+
   input.setContext('CHAT');
   input.sample();
   input.setContext('FLIGHT');

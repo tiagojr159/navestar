@@ -175,7 +175,7 @@
       step.onclick = activeMission.phase === 'pickup' ? loadPassengerGroup : completeDelivery;
     }
 
-    function accept(offer, station) {
+    async function accept(offer, station) {
       if (activeMission) return;
       if (offer.type === 'material') {
         const currentKg = Object.values(getCargo()).reduce((sum, amount) => sum + Math.max(0, Number(amount) || 0), 0);
@@ -194,23 +194,44 @@
           return;
         }
       }
-      activeMission = {
+      const draft = {
         id: offer.id, type: offer.type, material: offer.material, origin: station.id,
         destination: offer.destination.id, amount: offer.amount, delivered: 0,
         onboard: offer.type === 'passengers' ? Math.min(PASSENGER_CAPACITY, offer.amount) : offer.amount,
         reward: offer.reward, paid: 0, phase: 'delivery', acceptedAt: new Date().toISOString()
       };
+      try {
+        const result = typeof options.startMission === 'function' ? await options.startMission(draft) : null;
+        activeMission = result?.mission ? { ...draft, ...result.mission } : draft;
+      } catch (error) {
+        options.message(error.message || 'Falha ao aceitar o contrato.');
+        return;
+      }
       options.message('Contrato selecionado. Use o painel da missão para traçar a rota.');
       savePosition();
       renderBoard();
       renderHud();
     }
 
-    function loadPassengerGroup() {
+    async function loadPassengerGroup() {
       if (!activeMission || activeMission.type !== 'passengers' || activeMission.phase !== 'pickup') return;
       if (bodyDistance(byId.get(activeMission.origin)) > DELIVERY_RANGE) return;
-      activeMission.onboard = Math.min(PASSENGER_CAPACITY, activeMission.amount - activeMission.delivered);
-      activeMission.phase = 'delivery';
+      if (typeof options.pickupMission === 'function') {
+        try {
+          const result = await options.pickupMission(activeMission);
+          if (result?.mission) Object.assign(activeMission, result.mission);
+          else {
+            activeMission.onboard = Math.min(PASSENGER_CAPACITY, activeMission.amount - activeMission.delivered);
+            activeMission.phase = 'delivery';
+          }
+        } catch (error) {
+          options.message(error.message || 'Falha ao embarcar o próximo grupo.');
+          return;
+        }
+      } else {
+        activeMission.onboard = Math.min(PASSENGER_CAPACITY, activeMission.amount - activeMission.delivered);
+        activeMission.phase = 'delivery';
+      }
       options.message(`${activeMission.onboard} passageiros embarcados. Siga para o destino.`);
       savePosition();
       renderBoard();
@@ -221,6 +242,7 @@
       if (typeof options.payMission === 'function') {
         const result = await options.payMission({ ...mission });
         if (result) {
+          if (result.mission) Object.assign(mission, result.mission);
           mission.paid = Math.max(Number(mission.paid) || 0, Number(result.paid) || 0);
           setCredits(Number(result.credits) || 0);
           return Math.max(0, Number(result.earned) || 0);
@@ -242,6 +264,7 @@
       if (!destination || bodyDistance(destination) > DELIVERY_RANGE) return;
       if (mission.phase === 'pickup') { loadPassengerGroup(); return; }
       const title = missionTitle(mission);
+      const previous = { ...mission };
       if (mission.type === 'passengers') {
         mission.delivered += mission.onboard;
         mission.onboard = 0;
@@ -251,7 +274,7 @@
       const stepButton=document.querySelector('#missionStep');stepButton.disabled=true;
       let payment=0;
       try { payment=await settlePayout(mission); }
-      catch(error) { options.message(error.message || 'Não foi possível registrar o pagamento. Tente novamente.');stepButton.disabled=false;return; }
+      catch(error) { Object.assign(mission, previous); options.message(error.message || 'Não foi possível registrar o pagamento. Tente novamente.');stepButton.disabled=false;return; }
       if (activeMission !== mission) return;
       if (mission.type === 'passengers' && mission.delivered < mission.amount) {
         mission.phase = 'pickup';
@@ -270,8 +293,10 @@
       const stop = currentStop();
       if (stop) setRoute(stop, 'MISSÃO · ' + stop.name);
     });
-    document.querySelector('#missionCancel').addEventListener('click', () => {
-      if (!activeMission || !window.confirm('Abandonar este contrato? A carga ou os passageiros em trânsito serão perdidos.')) return;
+    document.querySelector('#missionCancel').addEventListener('click', async () => {
+      if (!activeMission || !window.confirm('Abandonar este contrato? A carga ou os passageiros em tr?nsito ser?o perdidos.')) return;
+      try { if (typeof options.cancelMission === 'function') await options.cancelMission(activeMission); }
+      catch (error) { options.message(error.message || 'N?o foi poss?vel abandonar o contrato.'); return; }
       activeMission = null;
       options.message('Contrato abandonado.');
       savePosition();
@@ -292,7 +317,17 @@
         const passengers = activeMission?.type === 'passengers' && activeMission.phase === 'delivery' ? Math.max(0, Number(activeMission.onboard) || 0) * PASSENGER_MASS_KG : 0;
         return Math.max(0, (Number(getCargoCapacity()) || MATERIAL_CAPACITY_KG) - stored - contracted - passengers - Math.max(0,Number(getEquipmentWeight())||0));
       },
-      load(mission) {
+      async load(mission) {
+        if (typeof options.loadMission === 'function') {
+          const savedMission = mission;
+          try { mission = await options.loadMission(mission); }
+          catch (error) { activeMission = null; options.message(error.message || 'N?o foi poss?vel recuperar o contrato do servidor.'); renderBoard(); renderHud(); return; }
+          if (!mission) {
+            activeMission = null;
+            if (savedMission) options.message('Contrato salvo sem progresso confirmado no servidor. Volte a origem e aceite novamente; pagamentos registrados foram mantidos.');
+            renderBoard(); renderHud(); return;
+          }
+        }
         if (!mission || typeof mission !== 'object' || !byId.has(mission.origin) || !byId.has(mission.destination)) return;
         if (!['passengers', 'material'].includes(mission.type) || !['pickup', 'delivery'].includes(mission.phase)) return;
         activeMission = {
@@ -303,10 +338,10 @@
           onboard: Math.max(0, Number(mission.onboard) || 0), reward: Math.max(0, Number(mission.reward) || 0),
           paid: Math.max(0, Number(mission.paid) || 0), phase: mission.phase, acceptedAt: String(mission.acceptedAt || '')
         };
-        if(activeMission.delivered>0&&typeof options.payMission==='function'){
+        if(activeMission.delivered>0&&typeof options.payMission==='function'&&typeof options.loadMission!=='function'){
           const missionRef=activeMission;
           options.payMission({...activeMission}).then(result=>{if(!result||activeMission!==missionRef)return;activeMission.paid=Math.max(activeMission.paid,Number(result.paid)||0);setCredits(Number(result.credits)||0);if(Number(result.earned)>0){showPayout(Number(result.earned));options.message(`Pagamento das entregas anteriores: +${Number(result.earned).toLocaleString('pt-BR')} CR; saldo ${getCredits().toLocaleString('pt-BR')} CR.`);savePosition()}}).catch(error=>options.message(error.message||'Não foi possível atualizar o saldo da missão.'));
-        } else if(activeMission.type==='passengers'&&activeMission.delivered>0){const priorEarnings=Math.floor(activeMission.reward*activeMission.delivered/activeMission.amount);const catchUp=Math.max(0,priorEarnings-activeMission.paid);if(catchUp>0){activeMission.paid=priorEarnings;setCredits(getCredits()+catchUp);showPayout(catchUp);options.message(`Pagamento das entregas anteriores: +${catchUp.toLocaleString('pt-BR')} CR; saldo ${getCredits().toLocaleString('pt-BR')} CR.`);savePosition()}}
+        } else if(typeof options.loadMission!=='function'&&activeMission.type==='passengers'&&activeMission.delivered>0){const priorEarnings=Math.floor(activeMission.reward*activeMission.delivered/activeMission.amount);const catchUp=Math.max(0,priorEarnings-activeMission.paid);if(catchUp>0){activeMission.paid=priorEarnings;setCredits(getCredits()+catchUp);showPayout(catchUp);options.message(`Pagamento das entregas anteriores: +${catchUp.toLocaleString('pt-BR')} CR; saldo ${getCredits().toLocaleString('pt-BR')} CR.`);savePosition()}}
         renderBoard();
         renderHud();
       },

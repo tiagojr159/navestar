@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS player_asteroid_reserves (
+  user_id BIGINT UNSIGNED NOT NULL,
+  asteroid_code VARCHAR(40) NOT NULL,
+  iron_kg INT UNSIGNED NOT NULL,
+  available_at_epoch BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  next_mine_at_epoch BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, asteroid_code),
+  CONSTRAINT fk_player_asteroid_reserves_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

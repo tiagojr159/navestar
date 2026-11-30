@@ -26,7 +26,7 @@
   const hud = document.createElement('div');
   hud.className = 'flight-hud';
   hud.innerHTML = `<div class="flight-reticle" aria-hidden="true"><i></i><b>×</b></div>
-    <div class="flight-vitals"><span>CASCO <strong data-hull></strong></span><span>VELOCIDADE <strong data-speed></strong></span><span>BOOST <strong data-boost></strong></span><span data-ammo></span></div>
+    <div class="flight-vitals"><span>CASCO <strong data-hull></strong></span><span>VELOCIDADE <strong data-speed></strong><meter class="flight-speed-meter" data-speed-meter min="0" max="3000" low="1800" value="0" aria-label="Velocidade de voo em quilômetros por segundo" title="Cruzeiro até 1.800 km/s · Boost até 3.000 km/s"></meter></span><span>BOOST <strong data-boost></strong></span><span data-ammo></span><span class="flight-motion" data-motion hidden></span></div>
     <div class="flight-contact" hidden><span data-kind></span><strong data-name></strong><span data-distance></span><div class="flight-hp"><i></i></div><small data-lock-hint></small><button type="button" data-unlock aria-label="Liberar alvo">×</button></div>
     <div class="flight-notice" role="status" aria-live="polite"></div>
     <div class="flight-tools"><button type="button" data-next title="Selecionar próximo alvo · T">◎ ALVO <small>T</small></button><button type="button" data-help aria-expanded="false">? CONTROLES</button></div>
@@ -46,6 +46,8 @@
     Segure ATIRAR ou BOOST com outro dedo enquanto manobra. Use FREAR para parar.</p></div>
     <div class="flight-throttle"><button type="button" data-throttle="-1" aria-label="Reduzir velocidade">−</button><span>VELOCIDADE<br><b data-throttle-value>0</b></span><button type="button" data-throttle="1" aria-label="Acelerar">+</button><button type="button" data-boost-button>BOOST</button></div>`;
   document.body.appendChild(hud);
+  const motionReadout = hud.querySelector('[data-motion]');
+  const speedMeter = hud.querySelector('[data-speed-meter]');
   document.body.classList.add('flight-redesign');
   function say(message) { notice = combatMessage = message; noticeUntil = performance.now() + 3200; }
   function blocked() {
@@ -134,7 +136,7 @@
     if (multiplayerEnabled) {
       busy.add(mount.kind);
       try {
-        result = await socialRequest('weapon-fire', { user_id: target?.type === 'ship' ? target.id : 0, kind: mount.kind, yaw: player.yaw, pitch: player.pitch });
+        result = await socialRequest('weapon-fire', { user_id: target?.type === 'ship' ? target.id : 0, asteroid_id: target?.type === 'rock' ? target.id : null, kind: mount.kind, yaw: player.yaw, pitch: player.pitch });
         weaponSystem.mounts.filter(item => item.kind === mount.kind).forEach(item => { item.ammo = Number(result.ammo); });
       } catch (error) { say(error.message); return false; }
       finally { busy.delete(mount.kind); }
@@ -148,10 +150,21 @@
         if (result.destroyed) { remoteShips = remoteShips.filter(ship => Number(ship.id) !== target.id); select(null); pollCombatWorld(); }
       } else say('Alvo saiu da linha de tiro.');
     } else if (target?.type === 'rock' && !destroyedAsteroids.has(target.id) && !asteroidEffects.has(target.id)) {
-      select(target); asteroidDamage[target.id] = Math.min(100, (asteroidDamage[target.id] || 0) + damage);
-      impact(target); mineFeedbackUntil = Date.now() + 4000;
-      if (asteroidDamage[target.id] >= 100) { destroyAsteroid(target.id); select(null); }
-      else say('Impacto · integridade da rocha ' + Math.round(100 - asteroidDamage[target.id]) + '%');
+      if (multiplayerEnabled) {
+        if (!result?.hit) { say('Tiro bloqueado ou fora da linha do alvo.'); return false; }
+        asteroidDamage[target.id] = Number(result.asteroid?.damage) || 0;
+        const stock = asteroidReserve(target.body);
+        stock.damage = asteroidDamage[target.id];
+        stock.availableAt = Number(result.asteroid?.respawnAtMs) || 0;
+        select(target); impact(target, Boolean(result.destroyed)); mineFeedbackUntil = Date.now() + 4000;
+        if (result.destroyed) { destroyAsteroid(target.id); select(null); }
+        else say('Impacto confirmado · integridade da rocha ' + Math.round(100 - asteroidDamage[target.id]) + '%');
+      } else {
+        select(target); asteroidDamage[target.id] = Math.min(100, (asteroidDamage[target.id] || 0) + damage);
+        impact(target); mineFeedbackUntil = Date.now() + 4000;
+        if (asteroidDamage[target.id] >= 100) { destroyAsteroid(target.id); select(null); }
+        else say('Impacto · integridade da rocha ' + Math.round(100 - asteroidDamage[target.id]) + '%');
+      }
     } else say('Disparo livre · alinhe a mira com um alvo.');
     // The normal position sync persists cargo and local asteroid state without an extra request per shot.
     return true;
@@ -349,14 +362,25 @@
     if (suspended) { release(); return; }
     if (shipHull < previousHull) { document.body.classList.add('flight-damaged'); setTimeout(() => document.body.classList.remove('flight-damaged'), 220); say('Impacto recebido · casco ' + shipHull + '%'); }
     previousHull = shipHull;
-    const flightInput = input.sample({ profile, triggers, deadzone: applyAnalogDeadzone });
+    const flightInput = input.sample({ profile, triggers, deadzone: applyAnalogDeadzone, consumeActions: false });
     for (const index of flightInput.weaponGroups) fire(index);
     if (lock && !currentLock()) select(null);
     if (now - lastSync > 900 && positionReady && (player.speed > 0 || Math.abs(motion.turn) + Math.abs(motion.lift) > .01)) { lastSync = now; savePosition(); }
     if (now - lastHud < 90) return;
     lastHud = now;
+    if (motionReadout) {
+      const mode = flightInput.brake ? 'FRENANDO'
+        : flightInput.strafe ? (flightInput.strafe < 0 ? 'LATERAL ESQUERDA' : 'LATERAL DIREITA')
+        : flightInput.throttle > 0 ? 'ACELERANDO'
+        : flightInput.throttle < 0 ? 'REDUZINDO'
+        : player.speed > 0 ? 'INÉRCIA' : '';
+      motionReadout.hidden = !mode;
+      if (motionReadout.textContent !== mode) motionReadout.textContent = mode;
+    }
     hud.querySelector('[data-hull]').textContent = Math.round(shipHull) + '%';
-    hud.querySelector('[data-speed]').textContent = Math.round(player.speed * 60) + ' km/s';
+    const displayedSpeed = Math.round(player.speed * 60);
+    hud.querySelector('[data-speed]').textContent = displayedSpeed + ' km/s';
+    if (speedMeter) speedMeter.value = displayedSpeed;
     hud.querySelector('[data-boost]').textContent = Math.round(motion.boost) + '%';
     hud.querySelector('[data-ammo]').textContent = weaponSystem.mounts.length ? 'MUNIÇÃO ' + weaponSystem.mounts.map(m => m.ammo).join(' / ') : 'SEM ARMAMENTO';
     hud.querySelector('[data-throttle-value]').textContent = Math.round(player.speed * 60);
@@ -411,8 +435,41 @@
     }
     for(let i=bursts.length-1;i>=0;i--){const b=bursts[i],t=(now-b.born)/(b.destroyed?1000:300);if(t>=1){bursts.splice(i,1);continue;}ctx.save();ctx.globalAlpha=1-t;ctx.strokeStyle='#ffd497';ctx.lineWidth=2;ctx.beginPath();ctx.arc(b.x,b.y,4+t*(b.destroyed?95:20),0,Math.PI*2);ctx.stroke();for(let n=0;n<12;n++){const a=n*Math.PI/6+b.seed,r=t*(b.destroyed?140:32);ctx.fillStyle=n%2?'#ff986b':'#fff0ce';ctx.fillRect(b.x+Math.cos(a)*r,b.y+Math.sin(a)*r,3,3);}ctx.restore();}
   }
+  function applySharedAsteroidStates(states) {
+    if (!multiplayerEnabled || !states || typeof states !== 'object') return;
+    const now = Date.now();
+    let changed = false;
+    for (const body of bodies) {
+      if (body.type !== 'Asteroide' || body.ice || body.rare || Math.abs(body.x-player.x)>135000 || Math.abs(body.z-player.z)>135000) continue;
+      const state = states[body.id], damage = Math.min(100, Math.max(0, Number(state?.damage)||0));
+      const respawnAt = Math.max(0, Number(state?.respawnAtMs)||0), active = damage > 0 && (damage < 100 || respawnAt > now);
+      const stock = asteroidReserve(body);
+      const wasDestroyed = destroyedAsteroids.has(body.id), oldDamage = Number(asteroidDamage[body.id])||0, oldStockDamage = Number(stock.damage)||0, oldCombatRespawnAt = Number(stock.combatRespawnAt)||0;
+      if (active) {
+        asteroidDamage[body.id] = damage;
+        stock.damage = damage;
+        if (damage >= 100) {
+          destroyedAsteroids.add(body.id);
+          stock.iron = 0;
+          stock.combatRespawnAt = respawnAt;
+        } else {
+          destroyedAsteroids.delete(body.id);
+          stock.combatRespawnAt = 0;
+        }
+      } else {
+        delete asteroidDamage[body.id];
+        destroyedAsteroids.delete(body.id);
+        stock.damage = 0;
+        stock.combatRespawnAt = 0;
+      }
+      changed = changed || wasDestroyed !== destroyedAsteroids.has(body.id) || oldDamage !== (Number(asteroidDamage[body.id])||0)
+        || oldStockDamage !== (Number(stock.damage)||0) || oldCombatRespawnAt !== (Number(stock.combatRespawnAt)||0);
+    }
+    if (changed) persistAsteroidStore();
+  }
+
   window.flightCombat = {
-    tick, step, draw, fire, release, cycle, select,
+    tick, step, draw, fire, release, cycle, select, applySharedAsteroidStates,
     get boostCharge() { return motion.boost; },
     get targetId() { return lock?.id ?? null; },
     setStick(x,y) { input.setStick(x,y); if(Math.hypot(x,y)>.1)manual(); },

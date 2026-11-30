@@ -1,6 +1,7 @@
 (() => {
   const screen = document.querySelector('#stationScreen');
   if (!screen) return;
+  const ammoSalePayout = ammo => window.NaveStarMarketQuotes?.ammoSalePayout(ammo) ?? Math.floor(Math.max(0, Number(ammo) || 0) / 2);
   screen.dataset.marketCardPattern = 'padrão de mercado';
   window.marketPatternName = 'padrão de mercado';
 
@@ -32,7 +33,9 @@
       ...(specs ? [Object.assign(document.createElement('div'), { className: 'market-info-specs', textContent: specs.innerText || specs.textContent })] : [])
     ]);
     const unit=card.dataset.mineralResource?' / kg':'';
-    modal.querySelector('.market-info-sell').textContent = `VENDA ${sell ? sell.toLocaleString('pt-BR') + ' CR' + unit : '—'}`;
+    const ammo = card.dataset.tradeAction === 'buyAmmo' ? Math.max(0, Math.floor(Number(window.weaponSystem?.ammo) || 0)) : 0;
+    const sale = card.dataset.tradeAction === 'buyAmmo' ? `${ammoSalePayout(ammo).toLocaleString('pt-BR')} CR · ${ammo.toLocaleString('pt-BR')} UN` : sell ? sell.toLocaleString('pt-BR') + ' CR' + unit : '—';
+    modal.querySelector('.market-info-sell').textContent = `VENDA ${sale}`;
     modal.querySelector('.market-info-buy').textContent = `COMPRA ${buy.toLocaleString('pt-BR')} CR${unit}`;
     modal.hidden = false;
   }
@@ -48,7 +51,7 @@
     const unit = mineral ? ' CR / KG' : ' CR';
     const priceRow = document.createElement('div');
     priceRow.className = 'market-dual-price';
-    priceRow.innerHTML = `<span><small>VENDA</small><b>${canSell?sellPrice.toLocaleString('pt-BR')+unit:'—'}</b></span><span><small>COMPRA</small><b>${buyPrice.toLocaleString('pt-BR')}${unit}</b></span>`;
+    priceRow.innerHTML = `<span><small>${actionId==='buyAmmo'?'VENDA · MUNIÇÃO ATUAL':'VENDA'}</small><b>${canSell?sellPrice.toLocaleString('pt-BR')+unit:'—'}</b></span><span><small>COMPRA</small><b>${buyPrice.toLocaleString('pt-BR')}${unit}</b></span>`;
     const controls = document.createElement('div');
     controls.className = 'market-item-actions';
     const buy = document.createElement('button');
@@ -73,7 +76,7 @@
     const info = document.createElement('button');
     info.type = 'button'; info.className = 'market-info-action'; info.textContent = '!'; info.title = `Mais informações: ${name}`;
     info.setAttribute('aria-label', `Informações sobre ${name}`);
-    info.addEventListener('click', () => showInfo(card, name, sellPrice, buyPrice));
+    info.addEventListener('click', () => showInfo(card, name, actionId==='buyAmmo'?ammoSalePayout(window.weaponSystem?.ammo):sellPrice, buyPrice));
     controls.append(buy, sell, info);
     let quantity=null, fixedQuantity=null, stockRow=null;
     if(mineral) {
@@ -81,7 +84,7 @@
       buy.disabled=true; buy.title='Compra deste minério indisponível';
     } else {
       stockRow=document.createElement('div'); stockRow.className='market-stock-row';
-      stockRow.innerHTML='<small>DISPONÍVEL</small><b>1 UN</b>';
+      stockRow.innerHTML='<small>POR OPERAÇÃO</small><b>1 UN</b>';
       fixedQuantity=document.createElement('input'); fixedQuantity.type='number'; fixedQuantity.min='1'; fixedQuantity.value='1'; fixedQuantity.readOnly=true; fixedQuantity.className='market-sell-quantity market-fixed-quantity'; fixedQuantity.setAttribute('aria-label',`Quantidade por unidade de ${name}`);
     }
     const oldBuy = card.querySelector('.item-buy');
@@ -98,6 +101,14 @@
       const mineral=({buyOreIron:'iron',buyOreNickel:'nickel',buyOreCobalt:'cobalt',buyOreIce:'ice'})[action];
       const quantity=Math.max(1,Math.floor(Number(card?.querySelector('.market-sell-quantity')?.value)||1));
       if(sell)sell.disabled=mineral?mineralStock(mineral)<quantity:!isOwned(action,({buyCannon:'pulse',buyIon:'ion',buyHeavy:'heavy',buySingularity:'singularity'})[action]);
+      if(action==='buyAmmo'){
+        const ammo=Math.max(0,Math.floor(Number(window.weaponSystem?.ammo)||0));
+        const label=card.querySelector('.market-dual-price span:first-child small');
+        const value=card.querySelector('.market-dual-price span:first-child b');
+        if(label)label.textContent=`VENDA · ${ammo.toLocaleString('pt-BR')} UN`;
+        if(value)value.textContent=`${ammoSalePayout(ammo).toLocaleString('pt-BR')} CR`;
+        if(sell){sell.title=`Vender ${ammo.toLocaleString('pt-BR')} unidades por ${ammoSalePayout(ammo).toLocaleString('pt-BR')} CR`;sell.setAttribute('aria-label',sell.title);}
+      }
       if(mineral)card.querySelector('.market-mineral-stock').textContent=mineralStock(mineral).toLocaleString('pt-BR')+' kg';
       const buy=actions.querySelector('.market-buy-action'),source=card?.querySelector(`#${action}`);
       if(buy&&source){
@@ -145,7 +156,7 @@
     const sellPrice = Math.floor(buyPrice * .5);
     const row = document.createElement('div'); row.className = 'market-dual-price';
     row.innerHTML = `<span><small>VENDA</small><b>${sellPrice.toLocaleString('pt-BR')} CR</b></span><span><small>COMPRA</small><b>${buyPrice.toLocaleString('pt-BR')} CR</b></span>`;
-    const stock = document.createElement('div'); stock.className='market-stock-row'; stock.innerHTML='<small>DISPONÍVEL</small><b>1 UN</b>';
+    const stock = document.createElement('div'); stock.className='market-stock-row'; stock.innerHTML='<small>POR OPERAÇÃO</small><b>1 UN</b>';
     const quantity = document.createElement('input'); quantity.type='number'; quantity.min='1'; quantity.value='1'; quantity.readOnly=true; quantity.className='market-sell-quantity market-fixed-quantity'; quantity.setAttribute('aria-label',`Quantidade por unidade de ${name}`);
     const actions = document.createElement('div'); actions.className = 'market-item-actions';
     const buy = document.createElement('button'); buy.type='button'; buy.className='market-buy-action'; buy.textContent='+'; buy.title=`Comprar ${name}`; buy.disabled=!!button.disabled; buy.addEventListener('click',()=>{ if(!button.disabled) button.click(); });

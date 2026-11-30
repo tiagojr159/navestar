@@ -296,6 +296,29 @@ CREATE TABLE IF NOT EXISTS asteroids (
   KEY ix_asteroids_depleted (is_depleted)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS world_asteroid_combat_state (
+  asteroid_code VARCHAR(24) NOT NULL,
+  pos_x DOUBLE NOT NULL,
+  pos_z DOUBLE NOT NULL,
+  damage TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  respawn_at_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (asteroid_code),
+  KEY ix_world_asteroid_area (pos_x,pos_z),
+  KEY ix_world_asteroid_respawn (respawn_at_ms)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS player_asteroid_reserves (
+  user_id BIGINT UNSIGNED NOT NULL,
+  asteroid_code VARCHAR(40) NOT NULL,
+  iron_kg INT UNSIGNED NOT NULL,
+  available_at_epoch BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  next_mine_at_epoch BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, asteroid_code),
+  CONSTRAINT fk_player_asteroid_reserves_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS space_stations (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   code VARCHAR(40) NOT NULL,

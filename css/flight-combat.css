@@ -13,10 +13,11 @@
 .flight-redesign .wide-controls-mode .mc-joystick,.flight-redesign .wide-controls-mode .mc-directions{display:none!important}
 .flight-redesign .flight-actions-visible{right:24px;bottom:24px;width:196px}.flight-redesign .mc-stick-legend{font-size:7px!important}
 .flight-help select{max-width:12em;padding:4px 8px;margin-left:6px;background:#091f2d;color:#d2faff;border:1px solid #437887;border-radius:5px;font:inherit}
-.flight-diagnostics{position:fixed;left:max(10px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));z-index:180;padding:5px 8px;color:#bcf5e8;background:#03141feb;border:1px solid #6ad4bb66;border-radius:4px;font:11px monospace;pointer-events:none}
+.flight-diagnostics{position:fixed;left:max(10px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));z-index:180;max-width:min(900px,calc(100vw - 20px));padding:5px 8px;color:#bcf5e8;background:#03141feb;border:1px solid #6ad4bb66;border-radius:4px;font:10px/1.55 monospace;white-space:normal;pointer-events:none}
 .flight-tutorial{position:fixed;z-index:185;top:calc(env(safe-area-inset-top) + 165px);left:50%;transform:translateX(-50%);width:max-content;max-width:min(350px,calc(100vw - 34px));box-sizing:border-box;padding:11px 13px;background:#061722f2;border:1px solid #79c7ce88;border-radius:8px;color:#d9f6f8;font:11px/1.55 'Space Mono',monospace}
 .flight-tutorial p{margin:0 0 8px}.flight-tutorial button,.flight-tutorial-start{padding:6px 9px;border:1px solid #5399a1;border-radius:5px;background:#113341;color:#defaff;font:inherit;cursor:pointer}
 .flight-redesign[data-tutorial-step="0"] #mcJoystick,.flight-redesign[data-tutorial-step="1"] #mcJoystick,.flight-redesign[data-tutorial-step="2"] #mcJoystick,.flight-redesign[data-tutorial-step="4"] [data-boost-button],.flight-redesign[data-tutorial-step="5"] #mcBrake{outline:2px solid #f6c876;outline-offset:3px}
+.flight-redesign[data-tutorial-step="3"] #mcMenuToggle,.flight-redesign[data-tutorial-step="7"] #mcMenuToggle,.flight-redesign[data-tutorial-step="9"] #mcMenuToggle,.flight-redesign[data-tutorial-step="3"] #mcMenu [data-panel="target"],.flight-redesign[data-tutorial-step="6"] #mcMine,.flight-redesign[data-tutorial-step="7"] #routePanel,.flight-redesign[data-tutorial-step="7"] #mcMenu [data-panel="route"],.flight-redesign[data-tutorial-step="8"] #dockButton,.flight-redesign[data-tutorial-step="8"] #mcContext [data-context-action="dock"],.flight-redesign[data-tutorial-step="9"] #stationMarketButton,.flight-redesign[data-tutorial-step="9"] #mcMenu [data-action="market"],.flight-redesign[data-tutorial-step="9"] #mcMenu [data-station-action="market"]{outline:2px solid #f6c876!important;outline-offset:3px;filter:drop-shadow(0 0 7px #f6c87699)}
 [data-flight-view="chase"] #ship{scale:1.18}
 [data-flight-view="observation"] #ship{scale:.9}
 @media(max-width:767px),(pointer:coarse){
@@ -34,3 +35,6 @@
 }
 @media(max-width:420px){.flight-redesign .mc-joystick{width:100px!important;height:100px!important;left:10px!important}.flight-redesign .mc-actions{width:104px!important;grid-template-columns:repeat(2,49px)!important;right:8px!important}.flight-throttle{gap:3px}.flight-throttle button{min-width:34px}.flight-throttle span{max-width:35px;overflow:hidden}.flight-tools button{padding:5px 6px;font-size:6px}.flight-vitals{gap:6px;font-size:7px}}
 @media(max-height:480px) and (pointer:coarse){.flight-contact{left:140px;top:70px;transform:none;width:180px}.flight-notice{bottom:45%;font-size:8px}.flight-vitals{top:10px}.flight-help{top:45%}.flight-redesign .mc-context{top:72px!important;left:auto!important;right:80px!important;width:190px!important}}
+.flight-vitals .flight-speed-meter{display:block;width:100%;height:6px;accent-color:#58d9ee}
+.flight-vitals .flight-motion{color:#ffba52}
+.flight-vitals .flight-motion[hidden]{display:none}

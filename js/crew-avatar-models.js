@@ -123,7 +123,7 @@
     const shoulder=isFemale?.18:.20;
     g.scale.set(isReptile?1.08:(isAlien?1.04:1), d.id==='captain'||d.id==='engineer'||d.id==='scientist'?1.05:1, 1);
 
-    const arms=[], legs=[], fx=[];
+    const arms=[], legs=[], knees=[], fx=[];
 
     // lower body / silhouette
     ell(0,1.02,.01,hipsW,.24,.23,mats.secondary,g,14);
@@ -134,11 +134,13 @@
       ell(0,-.18,0,.15,.34,.17,mats.pants,leg,10);
       plate(0,-.18,-.10,.18,.40,.08,mats.secondary,leg,.08,0,0);
       plate(0,-.43,-.15,.17,.09,.05,mats.trim,leg);
-      ell(0,-.58,0,.14,.29,.15,mats.pants,leg,10);
-      plate(0,-.60,-.10,.16,.22,.07,mats.steel3,leg,.10,0,0);
-      ell(0,-.86,-.02,.16,.17,.17,mats.secondary,leg,10);
-      ell(0,-.95,-.10,.23,.10,.33,mats.black,leg,10);
-      plate(0,-.87,-.19,.23,.08,.05,mats.trim,leg);
+      ell(0,-.42,0,.135,.14,.145,mats.secondary,leg,10);
+      const lowerLeg=group(leg,0,-.42,0); knees.push({part:lowerLeg,s});
+      ell(0,-.16,0,.14,.29,.15,mats.pants,lowerLeg,10);
+      plate(0,-.18,-.10,.16,.22,.07,mats.steel3,lowerLeg,.10,0,0);
+      ell(0,-.44,-.02,.16,.17,.17,mats.secondary,lowerLeg,10);
+      ell(0,-.53,-.10,.23,.10,.33,mats.black,lowerLeg,10);
+      plate(0,-.45,-.19,.23,.08,.05,mats.trim,lowerLeg);
     }
     // base torso/backpack for depth
     ell(0,1.45,.03,torsoW,.43,.24,mats.body,g,14);
@@ -218,7 +220,7 @@
       const spikes=group(g,0,1.80,.22); for(const s of [-1,1]) for(let i=0;i<3;i++) plate(s*(.10+i*.12),-.15*i,0,.05,.16,.06,mats.red,spikes,-.55,0,s*-.3);
     }
 
-    return {root,visual:g,arms,legs,name:d.name,role:d.role,index:CREW.findIndex(c=>c.id===d.id),fx,head:torsoGroup};
+    return {root,visual:g,arms,legs,knees,name:d.name,role:d.role,index:CREW.findIndex(c=>c.id===d.id),fx,head:torsoGroup};
   };
 })();
 

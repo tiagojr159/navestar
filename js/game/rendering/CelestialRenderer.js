@@ -11,7 +11,9 @@ export class CelestialRenderer {
   constructor() {
     this.sprites = new Map();
     this.textures = new Map();
-    this.available = typeof WebGL2RenderingContext !== 'undefined';
+    // Let initialize() probe WebGL 2 and WebGL 1 instead of assuming that
+    // the WebGL 2 constructor exists in the current browser.
+    this.available = true;
   }
 
   initialize() {
@@ -49,12 +51,22 @@ export class CelestialRenderer {
     this.rendered = false;
   }
 
-  sprite(body, radius, angle, viewAngle, textureSource) {
+  getRenderStats() {
+    const stats = this.renderer?.info?.render;
+    return {
+      calls: Number.isFinite(stats?.calls) ? stats.calls : null,
+      triangles: Number.isFinite(stats?.triangles) ? stats.triangles : null
+    };
+  }
+
+  sprite(body, radius, angle, viewAngle, textureSource, textureDetail = 2) {
     if (!this.available || radius < 11) return null;
     const lightBucket = Math.round(angle * LIGHT_STEPS / (Math.PI * 2));
     const viewBucket = Math.round(viewAngle * LIGHT_STEPS / (Math.PI * 2));
     const size = radius < 32 ? 96 : radius < 100 ? 192 : 384;
-    const key = [body.id, lightBucket, viewBucket, size].join(':');
+    const detail = Math.max(0, Math.min(2, Number(textureDetail) || 0));
+    const textureKey = `${body.texture}:${detail}`;
+    const key = [body.id, lightBucket, viewBucket, size, detail].join(':');
     if (this.sprites.has(key)) {
       const cached = this.sprites.get(key);
       this.sprites.delete(key);
@@ -63,10 +75,10 @@ export class CelestialRenderer {
     }
     if (this.rendered || (!this.renderer && !this.initialize())) return null;
     this.rendered = true;
-    if (!this.textures.has(body.texture)) {
+    if (!this.textures.has(textureKey)) {
       const source = new CanvasTexture(textureSource());
       source.colorSpace = SRGBColorSpace;
-      this.textures.set(body.texture, source);
+      this.textures.set(textureKey, source);
       if (this.textures.size > MAX_TEXTURES) {
         const oldest = this.textures.keys().next().value;
         this.textures.get(oldest).dispose();
@@ -75,7 +87,7 @@ export class CelestialRenderer {
     }
     const lightAngle = lightBucket * Math.PI * 2 / LIGHT_STEPS;
     this.light.position.set(Math.sin(lightAngle), .18, Math.cos(lightAngle));
-    this.material.map = this.textures.get(body.texture);
+    this.material.map = this.textures.get(textureKey);
     this.mesh.rotation.y = viewBucket * Math.PI * 2 / LIGHT_STEPS;
     this.mesh.rotation.z = body.type === 'Lua' ? .04 : .15;
     this.renderer.setSize(size, size, false);

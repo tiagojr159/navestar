@@ -28,11 +28,12 @@ Clique em uma nave ou asteroide para selecionar. Selecionar um alvo informa dist
 
 ## Celular
 
-O joystick esquerdo controla a direção no eixo horizontal e a aceleração no eixo vertical. Uma diagonal combina as duas ações. Use + e − como alternativa, BOOST para acelerar temporariamente e FREAR para parar. Segure ATIRAR com um dedo enquanto manobra com o outro. Toque em um contato ou use ALVO para selecionar.
+O joystick esquerdo controla a direção para os lados e a aceleração ao empurrar para cima ou para baixo; esse eixo controla apenas a velocidade e nunca a altitude. Uma diagonal combina direção e aceleração. Use + e − como alternativa, BOOST para acelerar temporariamente e FREAR para parar. Segure ATIRAR com um dedo enquanto manobra com o outro. Toque em um contato ou use ALVO para selecionar.
 
 ## Regras
 
 - A nave se move no plano XZ e a física avança em passos de 1/60 s. A velocidade de cruzeiro chega a 1.800 km/s e o boost chega a 3.000 km/s. O boost precisa recuperar pelo menos 25% depois de esgotado.
+- A altitude física da nave permanece em Y = 0. O joystick, o teclado, a câmera, a rota e a sincronização multiplayer não mudam a altitude.
 - Alcance de 25.000 km. A assistência de mira permite pequenos desvios: raio do alvo mais 4,5% da profundidade. Alvos atrás da nave e fora do alcance não recebem dano.
 - O contato mais próximo dentro do cone de tiro recebe o disparo. Selecionar outro contato não permite atravessar o primeiro.
 - Cadência por arma: pulso 180 ms, íons 320 ms, plasma 650 ms e singularidade 1.100 ms. Uma requisição por arma fica em andamento de cada vez.

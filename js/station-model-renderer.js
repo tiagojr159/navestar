@@ -1,24 +1,84 @@
-/* Shared low-poly 3D station models used by the game and station catalog. */function stationModelDraw(ctx,body,p,player,drawTime,showLabel=false,scaleOverride=null){
-    const design=Number(body.design)||0,time=drawTime;
-    const scale=scaleOverride===null?(design===2?Math.min(1.15,Math.max(.035,p.r/145)):Math.min(.9,Math.max(.018,p.r/220))):scaleOverride;
-    // Project the station through the same camera angles used by `project()`.
-    // The previous billboard-like rotation followed the ship's position, keeping the station face-on.
-    const bearing=player.yaw,spin=body.base?0:time*.018,basePitch=design===17?1.12:(design===18?0.92:(design===19?1.18:0.2)),stationPitch=body.base?0:basePitch+Math.sin(time*.13+design)*.012,stationRoll=body.base?0:(design===15?0.02:0.045);
-    const accent=body.color||'#7bd5df',triangles=[],stationBeacons=[],focus=720;
-    const rotate=v=>{const cs=Math.cos(spin),ss=Math.sin(spin),mx=v.x*cs+v.z*ss,mz=-v.x*ss+v.z*cs,mp=Math.cos(stationPitch),mq=Math.sin(stationPitch),my=v.y*mp-mz*mq,mzp=v.y*mq+mz*mp,cr=Math.cos(stationRoll),sr=Math.sin(stationRoll),rx=mx*cr-my*sr,ry=mx*sr+my*cr,cy=Math.cos(bearing),sy=Math.sin(bearing),x=rx*cy+mzp*sy,viewZ=rx*sy-mzp*cy,cp=Math.cos(player.pitch),sp=Math.sin(player.pitch);return{x,y:ry*cp-viewZ*sp,z:ry*sp+viewZ*cp}};
-    const toRgb=color=>{const n=parseInt(String(color).replace('#',''),16);return[(n>>16)&255,(n>>8)&255,n&255]};
-    const shade=(color,light)=>{const rgb=toRgb(color);return `rgb(${rgb.map(v=>Math.max(0,Math.min(255,Math.round(v*light)))).join(',')})`};
-    function tri(a,b,c,color,glow=0){const A=rotate(a),B=rotate(b),C=rotate(c),u=[B.x-A.x,B.y-A.y,B.z-A.z],v=[C.x-A.x,C.y-A.y,C.z-A.z],n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n)||1,diffuse=Math.abs((n[0]*-.28+n[1]*.76+n[2]*.58)/len),specular=Math.pow(Math.abs(n[2]/len),16)*.22,light=.34+.48*diffuse+specular+glow;triangles.push({a:A,b:B,c:C,z:(A.z+B.z+C.z)/3,color:shade(color,light)})}
+/* Shared low-poly 3D station models used by the game and station catalog. */
+const StationKit = (() => {
+    const families = [
+        'commercial','industrial','mining','habitat','industrial','science',
+        'military','science','habitat','commercial','mining','military',
+        'habitat','military','science','commercial','habitat','habitat',
+        'science','industrial','military','military','commercial'
+    ];
+    function addDetails(design, accent, {box, litBox, beam, p3, ellipsoid}) {
+        const family = families[design];
+        if (!family) return;
+        for (const side of [-1, 1]) {
+            const x = side * (45 + design % 4 * 5);
+            const z = side * 54;
+            beam(p3(x * .3, 0, 0), p3(x, 0, z), 4, '#718790');
+            if (family === 'commercial') {
+                box(x, 0, z, 32, 20, 24, '#a6afb0');
+                box(x, -3, z + 13, 23, 11, 4, '#182d38');
+                litBox(x, 9, z + 14, 26, 3, 3, accent);
+            } else if (family === 'industrial' || family === 'mining') {
+                const tankSize = family === 'mining' ? 19 : 13;
+                ellipsoid(x, 0, z, tankSize, 12, 24, '#788789', 7, 12);
+                beam(p3(x, -11, z), p3(x * .4, -11, z * .55), 3, '#c19058');
+                litBox(x, 12, z, 7, 4, 7, '#ffb86a');
+            } else if (family === 'military') {
+                box(x, 0, z, 29, 18, 22, '#4b5f69');
+                ellipsoid(x, 12, z, 13, 6, 12, '#9cadaf', 6, 12);
+                beam(p3(x, 14, z), p3(x, 14, z + side * 25), 3, '#65777b');
+                litBox(x, 6, z + 12, 6, 3, 3, '#ff756b');
+            } else {
+                const science = family === 'science';
+                ellipsoid(x, 0, z, science ? 17 : 23, science ? 18 : 10, 14, '#547d8b', 8, 14);
+                if (science) beam(p3(x, 10, z), p3(x, 35, z), 2, '#b3c0c1');
+                for (const offset of [-8, 0, 8]) litBox(x + offset, 2, z + 14, 4, 4, 2, accent);
+            }
+        }
+    }
+    return { addDetails };
+})();
+
+const stationGeometryCache = new Map();
+const stationTrianglePool = [];
+const stationTriangleOrder = [];
+const stationProjectedPool = [];
+const stationShadeCache = new WeakMap();
+const STATION_CACHE_LIMIT = 24;
+const toRgb = color => {
+    const value = parseInt(String(color).replace('#', ''), 16);
+    return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+};
+const shadeRgb = (rgb, light) => {
+    let shades = stationShadeCache.get(rgb);
+    if (!shades) stationShadeCache.set(rgb, shades = []);
+    const bucket = Math.max(0, Math.min(80, Math.round(light * 64)));
+    if (shades[bucket]) return shades[bucket];
+    const factor = bucket / 64;
+    const red = Math.max(0, Math.min(255, Math.round(rgb[0] * factor)));
+    const green = Math.max(0, Math.min(255, Math.round(rgb[1] * factor)));
+    const blue = Math.max(0, Math.min(255, Math.round(rgb[2] * factor)));
+    return shades[bucket] = `rgb(${red},${green},${blue})`;
+};
+const shade = (color, light) => shadeRgb(toRgb(color), light);
+
+function buildStationGeometry(body, p, design, accent) {
+    const faces = [], stationBeacons = [], palette = new Map();
+    function tri(a, b, c, color, glow = 0) {
+        if (!palette.has(color)) palette.set(color, toRgb(color));
+        faces.push({ a, b, c, rgb: palette.get(color), glow });
+    }
     function quad(a,b,c,d,color,glow=0){tri(a,b,c,color,glow);tri(a,c,d,color,glow)}
-    function tube(a,b,r,color,segments=7){const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,len=Math.hypot(dx,dy,dz)||1,axis={x:dx/len,y:dy/len,z:dz/len},helper=Math.abs(axis.y)<.88?{x:0,y:1,z:0}:{x:0,y:0,z:1};let ux=axis.y*helper.z-axis.z*helper.y,uy=axis.z*helper.x-axis.x*helper.z,uz=axis.x*helper.y-axis.y*helper.x,un=Math.hypot(ux,uy,uz)||1;ux/=un;uy/=un;uz/=un;const vx=axis.y*uz-axis.z*uy,vy=axis.z*ux-axis.x*uz,vz=axis.x*uy-axis.y*ux;let prevA,prevB;for(let i=0;i<=segments;i++){const t=i/segments*Math.PI*2,ca=Math.cos(t)*r,sa=Math.sin(t)*r,ra={x:a.x+ux*ca+vx*sa,y:a.y+uy*ca+vy*sa,z:a.z+uz*ca+vz*sa},rb={x:b.x+ux*ca+vx*sa,y:b.y+uy*ca+vy*sa,z:b.z+uz*ca+vz*sa};if(prevA){quad(prevA,ra,rb,prevB,color)}prevA=ra;prevB=rb}}
-    function ellipsoid(cx,cy,cz,rx,ry,rz,color,rows=Math.min(14,Math.max(6,Math.round(6+p.r/32))),cols=Math.min(22,Math.max(10,Math.round(10+p.r/20)))){for(let i=0;i<rows;i++){const a0=-Math.PI/2+i*Math.PI/rows,a1=-Math.PI/2+(i+1)*Math.PI/rows;for(let j=0;j<cols;j++){const b0=j*2*Math.PI/cols,b1=(j+1)*2*Math.PI/cols,pt=(a,b)=>({x:cx+rx*Math.cos(a)*Math.cos(b),y:cy+ry*Math.sin(a),z:cz+rz*Math.cos(a)*Math.sin(b)});quad(pt(a0,b0),pt(a0,b1),pt(a1,b1),pt(a1,b0),color)}}}
-    const ringSegments=Math.min(64,Math.max(34,Math.round(34+p.r*.11))),ringSections=Math.min(12,Math.max(8,Math.round(8+p.r*.015)));
+    function tube(a,b,r,color,segments=Math.min(7,Math.max(4,Math.round(4+p.r/64)))){const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,len=Math.hypot(dx,dy,dz)||1,axis={x:dx/len,y:dy/len,z:dz/len},helper=Math.abs(axis.y)<.88?{x:0,y:1,z:0}:{x:0,y:0,z:1};let ux=axis.y*helper.z-axis.z*helper.y,uy=axis.z*helper.x-axis.x*helper.z,uz=axis.x*helper.y-axis.y*helper.x,un=Math.hypot(ux,uy,uz)||1;ux/=un;uy/=un;uz/=un;const vx=axis.y*uz-axis.z*uy,vy=axis.z*ux-axis.x*uz,vz=axis.x*uy-axis.y*ux;let prevA,prevB;for(let i=0;i<=segments;i++){const t=i/segments*Math.PI*2,ca=Math.cos(t)*r,sa=Math.sin(t)*r,ra={x:a.x+ux*ca+vx*sa,y:a.y+uy*ca+vy*sa,z:a.z+uz*ca+vz*sa},rb={x:b.x+ux*ca+vx*sa,y:b.y+uy*ca+vy*sa,z:b.z+uz*ca+vz*sa};if(prevA){quad(prevA,ra,rb,prevB,color)}prevA=ra;prevB=rb}}
+    const maxEllipsoidRows=Math.min(14,Math.max(6,Math.round(5+p.r/20))),maxEllipsoidCols=Math.min(22,Math.max(10,Math.round(8+p.r/8)));
+    function ellipsoid(cx,cy,cz,rx,ry,rz,color,rows=Math.min(14,Math.max(6,Math.round(6+p.r/32))),cols=Math.min(22,Math.max(10,Math.round(10+p.r/20)))){rows=Math.min(rows,maxEllipsoidRows);cols=Math.min(cols,maxEllipsoidCols);for(let i=0;i<rows;i++){const a0=-Math.PI/2+i*Math.PI/rows,a1=-Math.PI/2+(i+1)*Math.PI/rows;for(let j=0;j<cols;j++){const b0=j*2*Math.PI/cols,b1=(j+1)*2*Math.PI/cols,pt=(a,b)=>({x:cx+rx*Math.cos(a)*Math.cos(b),y:cy+ry*Math.sin(a),z:cz+rz*Math.cos(a)*Math.sin(b)});quad(pt(a0,b0),pt(a0,b1),pt(a1,b1),pt(a1,b0),color)}}}
+    const ringSegments=Math.min(36,Math.max(16,Math.round(16+p.r*.1))),ringSections=Math.min(6,Math.max(4,Math.round(4+p.r*.012)));
     function ring(cx,cy,cz,rx,ry,r,color){const around=ringSegments,section=ringSections;for(let i=0;i<around;i++){const a0=i*2*Math.PI/around,a1=(i+1)*2*Math.PI/around;for(let j=0;j<section;j++){const b0=j*2*Math.PI/section,b1=(j+1)*2*Math.PI/section,pt=(a,b)=>({x:cx+(rx+r*Math.cos(b))*Math.cos(a),y:cy+(ry+r*Math.cos(b))*Math.sin(a),z:cz+r*Math.sin(b)});quad(pt(a0,b0),pt(a1,b0),pt(a1,b1),pt(a0,b1),color)}}}
     function ringSide(cx,cy,cz,rz,ry,r,color){const around=ringSegments,section=ringSections;for(let i=0;i<around;i++){const a0=i*2*Math.PI/around,a1=(i+1)*2*Math.PI/around;for(let j=0;j<section;j++){const b0=j*2*Math.PI/section,b1=(j+1)*2*Math.PI/section,pt=(a,b)=>({x:cx+r*Math.sin(b),y:cy+(ry+r*Math.cos(b))*Math.cos(a),z:cz+(rz+r*Math.cos(b))*Math.sin(a)});quad(pt(a0,b0),pt(a1,b0),pt(a1,b1),pt(a0,b1),color)}}}
-    function radialPod(x,y,z,angle,color){const rows=9,cols=16,rx=34,ry=18,rz=25,c=Math.cos(angle),s=Math.sin(angle);for(let i=0;i<rows;i++){const a0=-Math.PI/2+i*Math.PI/rows,a1=-Math.PI/2+(i+1)*Math.PI/rows;for(let j=0;j<cols;j++){const b0=j*2*Math.PI/cols,b1=(j+1)*2*Math.PI/cols,pt=(a,b)=>{const u=rx*Math.cos(a)*Math.cos(b),v=ry*Math.sin(a);return{x:x+u*c-v*s,y:y+u*s+v,z:z+rz*Math.cos(a)*Math.sin(b)}};quad(pt(a0,b0),pt(a0,b1),pt(a1,b1),pt(a1,b0),color)}}ellipsoid(x,y,z+rz*.82,7,7,3,accent,7,10)}
+    const podRows=Math.min(7,Math.max(5,Math.round(5+p.r/64))),podCols=Math.min(13,Math.max(8,Math.round(8+p.r/24)));
+    function radialPod(x,y,z,angle,color){const rows=podRows,cols=podCols,rx=34,ry=18,rz=25,c=Math.cos(angle),s=Math.sin(angle);for(let i=0;i<rows;i++){const a0=-Math.PI/2+i*Math.PI/rows,a1=-Math.PI/2+(i+1)*Math.PI/rows;for(let j=0;j<cols;j++){const b0=j*2*Math.PI/cols,b1=(j+1)*2*Math.PI/cols,pt=(a,b)=>{const u=rx*Math.cos(a)*Math.cos(b),v=ry*Math.sin(a);return{x:x+u*c-v*s,y:y+u*s+v,z:z+rz*Math.cos(a)*Math.sin(b)}};quad(pt(a0,b0),pt(a0,b1),pt(a1,b1),pt(a1,b0),color)}}ellipsoid(x,y,z+rz*.82,7,7,3,accent,7,10)}
     function panel(cx,cy,cz,w,h,tilt=0){const point=(u,v,z=0)=>({x:cx+u,y:cy+v*Math.cos(tilt)-z*Math.sin(tilt),z:cz+v*Math.sin(tilt)+z*Math.cos(tilt)}),a=point(-w/2,-h/2),b=point(w/2,-h/2),c=point(w/2,h/2),d=point(-w/2,h/2);quad(a,b,c,d,'#123b66',.08);tube(a,b,1.5,accent);tube(b,c,1.5,accent);tube(c,d,1.5,accent);tube(d,a,1.5,accent);for(let i=1;i<5;i++){const x=-w/2+w*i/5;tube(point(x,-h/2,.8),point(x,h/2,.8),.65,'#65aaca')}for(let i=1;i<7;i++){const y=-h/2+h*i/7;tube(point(-w/2,y,.8),point(w/2,y,.8),.65,'#65aaca')}}
     const p3=(x,y,z)=>({x,y,z}),beam=(a,b,r=4,color='#72949e')=>tube(a,b,r,color);
-    const pod=(x,y,z,rx,ry,rz,color='#436b79')=>{ellipsoid(x,y,z,rx,ry,rz,color,9,16);ellipsoid(x-rx*.38,y+ry*.25,z+rz*.72,rx*.23,ry*.12,Math.max(1,rz*.12),'#b4d1cf',6,12);ellipsoid(x+rx*.42,y,z+rz*.72,Math.max(2,rx*.08),ry*.7,Math.max(1,rz*.12),accent,6,12)};
+    const pod=(x,y,z,rx,ry,rz,color='#436b79')=>{ellipsoid(x,y,z,rx,ry,rz,color,podRows,podCols);ellipsoid(x-rx*.38,y+ry*.25,z+rz*.72,rx*.23,ry*.12,Math.max(1,rz*.12),'#b4d1cf',Math.max(4,podRows-2),Math.max(7,podCols-4));ellipsoid(x+rx*.42,y,z+rz*.72,Math.max(2,rx*.08),ry*.7,Math.max(1,rz*.12),accent,Math.max(4,podRows-2),Math.max(7,podCols-4))};
     function box(cx,cy,cz,w,h,d,color){const x=w/2,y=h/2,z=d/2,a=p3(cx-x,cy-y,cz-z),b=p3(cx+x,cy-y,cz-z),c=p3(cx+x,cy+y,cz-z),e=p3(cx-x,cy+y,cz-z),f=p3(cx-x,cy-y,cz+z),g=p3(cx+x,cy-y,cz+z),q=p3(cx+x,cy+y,cz+z),r=p3(cx-x,cy+y,cz+z);quad(a,b,c,e,color);quad(f,r,q,g,color);quad(a,f,g,b,color);quad(b,g,q,c,color);quad(c,q,r,e,color);quad(e,r,f,a,color)}
     function litBox(cx,cy,cz,w,h,d,color=accent){box(cx,cy,cz,w,h,d,color);stationBeacons.push({point:p3(cx,cy,cz+d/2+2),color,size:3})}
     // Veintitrés siluetas 3D exclusivas para las estáciones del sector.
@@ -186,10 +246,93 @@
         ring(0,0,15,175,178,23,'#c7d3c7');ring(0,0,34,157,160,5,'#bde9fe');ringSide(0,0,-18,171,174,12,'#526f79');ring(0,0,50,82,84,13,'#7899a2');beam(p3(-210,0,0),p3(210,0,0),11,'#849fa4');ellipsoid(0,0,0,58,58,48,'#294b59',12,20);
         for(let i=0;i<16;i++){const a=i*Math.PI/8,x=Math.cos(a),y=Math.sin(a);beam(p3(x*82,y*84,0),p3(x*155,y*158,18),4,'#b5c9c2');pod(x*169,y*172,20,21,14,18,'#597c85');if(i%2===0)stationBeacons.push({point:p3(x*182,y*185,28),color:accent,size:2.7})}for(let i=0;i<6;i++){const a=i*Math.PI/3;panel(Math.cos(a)*220,Math.sin(a)*220,35,54,82,a);beam(p3(Math.cos(a)*170,Math.sin(a)*170,15),p3(Math.cos(a)*205,Math.sin(a)*205,30),4,'#8da9ad')}
     }
+    if (!body.base && p.r >= 28) {
+        StationKit.addDetails(design, accent, {box, litBox, beam, p3, ellipsoid});
+    }
+    return { faces, stationBeacons };
+}
+
+function getStationGeometry(body, radius, design, accent) {
+    const detailRadius = radius < 28 ? 12 : radius < 90 ? 24 : radius < 180 ? 64 : 128;
+    const key = JSON.stringify([design, detailRadius, Boolean(body.base), accent, body.wallColor, body.surfaceColor]);
+    let geometry = stationGeometryCache.get(key);
+    if (geometry) {
+        stationGeometryCache.delete(key);
+    } else {
+        geometry = buildStationGeometry(body, { r: detailRadius }, design, accent);
+    }
+    stationGeometryCache.set(key, geometry);
+    if (stationGeometryCache.size > STATION_CACHE_LIMIT) {
+        stationGeometryCache.delete(stationGeometryCache.keys().next().value);
+    }
+    return geometry;
+}
+
+function stationModelDraw(ctx, body, p, player, time, showLabel = false, scaleOverride = null) {
+    const design = Number(body.design) || 0;
+    const accent = body.color || '#7bd5df';
+    const scale = scaleOverride ?? (design === 2 ? Math.min(1.15, Math.max(.035, p.r / 145)) : Math.min(.9, Math.max(.018, p.r / 220)));
+    const bearing = player.yaw, spin = body.base ? 0 : time * .018;
+    const basePitch = ({17: 1.12, 18: .92, 19: 1.18})[design] ?? .2;
+    const pitch = body.base ? 0 : basePitch + Math.sin(time * .13 + design) * .012;
+    const roll = body.base ? 0 : design === 15 ? .02 : .045;
+    const cs = Math.cos(spin), ss = Math.sin(spin), mp = Math.cos(pitch), mq = Math.sin(pitch);
+    const cr = Math.cos(roll), sr = Math.sin(roll), cy = Math.cos(bearing), sy = Math.sin(bearing);
+    const cp = Math.cos(player.pitch), sp = Math.sin(player.pitch), focus = 720;
+    const rotate = ({ x, y, z }) => {
+        const mx = x * cs + z * ss, mz = -x * ss + z * cs;
+        const my = y * mp - mz * mq, mzp = y * mq + mz * mp;
+        const rx = mx * cr - my * sr, ry = mx * sr + my * cr;
+        const viewZ = rx * sy - mzp * cy;
+        return { x: rx * cy + mzp * sy, y: ry * cp - viewZ * sp, z: ry * sp + viewZ * cp };
+    };
+    const { faces, stationBeacons } = getStationGeometry(body, p.r, design, accent);
+    const rotateInto = (source, target) => {
+        const mx = source.x * cs + source.z * ss, mz = -source.x * ss + source.z * cs;
+        const my = source.y * mp - mz * mq, mzp = source.y * mq + mz * mp;
+        const rx = mx * cr - my * sr, ry = mx * sr + my * cr;
+        const viewZ = rx * sy - mzp * cy;
+        target.x = rx * cy + mzp * sy;
+        target.y = ry * cp - viewZ * sp;
+        target.z = ry * sp + viewZ * cp;
+    };
+    for (let index = 0; index < faces.length; index++) {
+        const face = faces[index];
+        let triangle = stationTrianglePool[index];
+        if (!triangle) {
+            triangle = stationTrianglePool[index] = {
+                face: null, a: {x: 0, y: 0, z: 0}, b: {x: 0, y: 0, z: 0}, c: {x: 0, y: 0, z: 0}, z: 0, color: ''
+            };
+        }
+        triangle.face = face;
+        rotateInto(face.a, triangle.a);
+        rotateInto(face.b, triangle.b);
+        rotateInto(face.c, triangle.c);
+        const {a, b, c} = triangle;
+        const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+        const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const length = Math.hypot(nx, ny, nz) || 1;
+        const diffuse = Math.abs((nx * -.28 + ny * .76 + nz * .58) / length);
+        const specular = Math.pow(Math.abs(nz / length), 16) * .22;
+        triangle.z = (a.z + b.z + c.z) / 3;
+        triangle.color = shadeRgb(face.rgb, .34 + .48 * diffuse + specular + face.glow);
+        triangle.face = null;
+        stationTriangleOrder[index] = triangle;
+    }
+    stationTriangleOrder.length = faces.length;
     // Lit docking beacons sit on the modules rather than on a flat overlay.
-    triangles.sort((a,b)=>a.z-b.z);ctx.save();ctx.translate(p.x,p.y);ctx.scale(scale,scale);
+    stationTriangleOrder.sort((a,b)=>a.z-b.z);ctx.save();ctx.translate(p.x,p.y);ctx.scale(scale,scale);
     const projectLocal=v=>{const den=Math.max(180,focus-v.z);return{x:v.x*focus/den,y:-v.y*focus/den}};
-    for(const t of triangles){const a=projectLocal(t.a),b=projectLocal(t.b),c=projectLocal(t.c);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.lineTo(c.x,c.y);ctx.closePath();ctx.fillStyle=t.color;ctx.fill()}
+    const projectInto=(v,out)=>{const den=Math.max(180,focus-v.z);out.x=v.x*focus/den;out.y=-v.y*focus/den};
+    for(let index=0;index<stationTriangleOrder.length;index++){
+        const t=stationTriangleOrder[index], offset=index*3;
+        const a=stationProjectedPool[offset]||(stationProjectedPool[offset]={x:0,y:0});
+        const b=stationProjectedPool[offset+1]||(stationProjectedPool[offset+1]={x:0,y:0});
+        const c=stationProjectedPool[offset+2]||(stationProjectedPool[offset+2]={x:0,y:0});
+        projectInto(t.a,a);projectInto(t.b,b);projectInto(t.c,c);
+        ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.lineTo(c.x,c.y);ctx.closePath();ctx.fillStyle=t.color;ctx.fill()
+    }
     if(stationBeacons.length){ctx.save();ctx.globalCompositeOperation='lighter';for(const beacon of stationBeacons){const q=projectLocal(rotate(beacon.point)),pulse=.82+Math.sin(time*3+q.x*.02)*.18;ctx.globalAlpha=pulse;ctx.fillStyle=beacon.color;ctx.shadowColor=beacon.color;ctx.shadowBlur=9;ctx.beginPath();ctx.arc(q.x,q.y,beacon.size,0,Math.PI*2);ctx.fill()}ctx.restore()}
     const hub={x:design===9?0:(design===2?168*Math.sin(bearing):-72*Math.cos(bearing)+14*Math.sin(bearing)),y:0};const glow=ctx.createRadialGradient(hub.x,hub.y,2,hub.x,hub.y,36);glow.addColorStop(0,'#efffff');glow.addColorStop(.22,accent);glow.addColorStop(1,'rgba(40,160,190,0)');ctx.fillStyle=glow;ctx.beginPath();ctx.arc(hub.x,hub.y,36,0,Math.PI*2);ctx.fill();ctx.restore();
     if(showLabel&&p.r>8){ctx.save();ctx.textAlign='center';ctx.font='10px Space Mono';ctx.fillStyle='#d9f7f6';ctx.shadowColor='#020711';ctx.shadowBlur=7;ctx.fillText(body.name.toUpperCase(),p.x,p.y+Math.min(p.r*.9,150*scale)+18);ctx.restore()}

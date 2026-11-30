@@ -20,6 +20,7 @@ export function createFlightRuntime({
   const remoteShipInterpolation = new RemoteShipInterpolation();
   const flightQuality = new FlightQuality(matchMedia('(pointer: coarse)').matches, resize);
   const diagnostics = createDiagnostics();
+  let celestialRenderer = null;
   const tutorial = new FlightTutorial(index => {
     if (index < 0) delete document.body.dataset.tutorialStep;
     else document.body.dataset.tutorialStep = String(index);
@@ -64,8 +65,18 @@ export function createFlightRuntime({
     onFrame(elapsed, physicsTime) {
       const sample = flightQuality.record(elapsed, physicsTime);
       if (diagnostics && sample) {
-        diagnostics.textContent = sample.fps.toFixed(0) + ' FPS · ' + sample.frameMs.toFixed(1)
-          + ' ms/quadro · física ' + sample.physicsMs.toFixed(1) + ' ms · ' + flightQuality.settings.name;
+        const runtime = window.NaveDiagnostics?.snapshot() || {};
+        const webgl = celestialRenderer?.getRenderStats?.() || {};
+        const value = item => item == null ? 'n/d' : String(Math.round(item));
+        diagnostics.textContent = [
+          sample.fps.toFixed(0) + ' FPS', sample.frameMs.toFixed(1) + ' ms/quadro',
+          sample.physicsMs.toFixed(1) + ' ms física', value(runtime.canvasCalls) + ' operações Canvas/quadro',
+          value(runtime.entities) + ' corpos visíveis', value(runtime.particles) + ' partículas mineração',
+          value(runtime.requestsPerMinute) + ' req/min', runtime.latencyMs == null ? 'latência n/d' : runtime.latencyMs.toFixed(0) + ' ms latência média',
+          runtime.snapshotBytes == null ? 'snapshot n/d' : value(runtime.snapshotBytes) + ' B snapshot',
+          'último WebGL auxiliar ' + value(webgl.calls) + ' chamadas / ' + value(webgl.triangles) + ' triângulos',
+          flightQuality.settings.name
+        ].join(' · ');
       }
     }
   });
@@ -93,7 +104,7 @@ export function createFlightRuntime({
     synchronizeState(performance.now());
     engine.start();
     import('../rendering/CelestialRenderer.js').then(({ CelestialRenderer }) => {
-      const celestialRenderer = new CelestialRenderer();
+      celestialRenderer = new CelestialRenderer();
       if (resources.disposed) {
         resources.add(celestialRenderer);
         return;

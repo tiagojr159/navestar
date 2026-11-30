@@ -176,7 +176,7 @@ function worldGenerateAsteroids(int $count = 550): array
         $cx = $groupCenters[$group][0]; $cz = $groupCenters[$group][1];
         $asteroids[] = [
             'id'=>sprintf('asteroide_%03d',$i), 'name'=>sprintf('Asteroide %03d',$i), 'group'=>'cinturao_'.sprintf('%02d',$group+1), 'type'=>'Asteroide',
-            'x'=>(int)round($cx + cos($angle)*$distance), 'y'=>(int)round(mt_rand(-12,12)*120), 'z'=>(int)round($cz + sin($angle)*$distance),
+            'x'=>(int)round($cx + cos($angle)*$distance), 'y'=>0, 'z'=>(int)round($cz + sin($angle)*$distance),
             'r'=>mt_rand(18,58), 'color'=>$colors[array_rand($colors)], 'texture'=>'rock',
         ];
       }

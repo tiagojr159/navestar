@@ -89,7 +89,10 @@ function ensureMoonIceReserves(PDO $pdo): void
 {
     static $seeded=false;
     if ($seeded) return;
-    $insert=$pdo->prepare('INSERT IGNORE INTO celestial_resources (body_code,ice_kg) VALUES (?,1000000)');
+    $sql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+        ? 'INSERT OR IGNORE INTO celestial_resources (body_code,ice_kg) VALUES (?,1000000)'
+        : 'INSERT IGNORE INTO celestial_resources (body_code,ice_kg) VALUES (?,1000000)';
+    $insert=$pdo->prepare($sql);
     foreach (ICE_SOURCE_MOONS as $code) $insert->execute([$code]);
     $seeded=true;
 }

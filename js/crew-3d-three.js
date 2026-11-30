@@ -5,7 +5,7 @@
     const queuedPosition={x:50,z:66.5};
     function worldPosition(roomX,roomZ){return{x:(Number(roomX)-50)*.244,z:(Number(roomZ)-66.5)*.434}}
     async function initialize(){
-      const {animateAvatar,animateSeatedPilot}=await import('./game/characters/AvatarAnimation.js');
+      const {animateAvatar,animateSeatedPilot}=await import('./game/characters/AvatarAnimation.js?v=20261130-gait');
       const {AvatarRegistry}=await import('./game/characters/AvatarRegistry.js?v=20261129-avatar-registry1');
       const avatarRegistry=new AvatarRegistry((...args)=>window.createCrewAvatarModel(...args));
       let THREE,lastError;
@@ -644,6 +644,9 @@
       function setPlayerPosition(roomX,roomZ,heading=null){const p=passengerMode?cabinPosition(roomX,roomZ):mapRoom(roomX,roomZ),dx=p.x-robot.position.x,dz=p.z-robot.position.z;if(Math.hypot(dx,dz)>.002)lastMoveAt=performance.now();robot.position.set(p.x,.12,p.z);if(heading!==null&&heading!==undefined&&Number.isFinite(Number(heading)))avatarYaw=Number(heading);robot.rotation.y=-avatarYaw}
       function rotateCamera(dt){const forward=new THREE.Vector3(Math.sin(yaw),0,-Math.cos(yaw));if(passengerMode){const desiredCamera=robot.position.clone().add(new THREE.Vector3(0,1.72,0));const aim=desiredCamera.clone().addScaledVector(forward,4);aim.y+=pitch*3;camera.position.lerp(desiredCamera,1-Math.exp(-12*dt));camera.lookAt(aim);return}const aim=robot.position.clone().add(new THREE.Vector3(0,1.28+pitch*.35,0)).addScaledVector(forward,.35),cameraOrigin=robot.position.clone().add(new THREE.Vector3(0,1.35,0)),distance=5.55*Math.cos(pitch*.8),desiredCamera=robot.position.clone().addScaledVector(forward,-distance);desiredCamera.y=2.91+pitch*3.2;desiredCamera.x=THREE.MathUtils.clamp(desiredCamera.x,-10.32,10.32);desiredCamera.z=THREE.MathUtils.clamp(desiredCamera.z,ROOM.front+1.26,ROOM.back-1.26);if(!isMoonBase(currentData.station?.code)&&desiredCamera.z>17.85&&desiredCamera.z<34.35)desiredCamera.x=THREE.MathUtils.clamp(desiredCamera.x,-2.65,2.65);desiredCamera.y=THREE.MathUtils.clamp(desiredCamera.y,1.9,5.7);const cameraDirection=desiredCamera.clone().sub(cameraOrigin),desiredDistance=cameraDirection.length();cameraDirection.normalize();cameraRaycaster.set(cameraOrigin,cameraDirection);cameraRaycaster.far=desiredDistance;const obstruction=cameraRaycaster.intersectObjects(stationGeometry,true).find(hit=>hit.distance>.4);if(obstruction)desiredCamera.copy(cameraOrigin).addScaledVector(cameraDirection,Math.max(.12,obstruction.distance-.42));camera.position.lerp(desiredCamera,1-Math.exp(-9*dt));camera.lookAt(aim)}
       function resize(){const r=container.getBoundingClientRect(),w=Math.max(1,r.width),h=Math.max(1,r.height);renderer.setSize(w,h,false);renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.15));camera.aspect=w/h;camera.fov=passengerMode?THREE.MathUtils.radToDeg(2*Math.atan(Math.tan(THREE.MathUtils.degToRad(70)/2)*1.36/camera.aspect)):69;camera.updateProjectionMatrix()}
+      let previousAvatarYaw = avatarYaw;
+      let previousPlayerX = robot.position.x;
+      let previousPlayerZ = robot.position.z;
       function frame(){
         if(!renderActive)return;
         frameHandle=requestAnimationFrame(frame);
@@ -651,17 +654,24 @@
         if(renderNow-lastRenderAt<33||document.hidden)return;
         const dt=Math.min(clock.getDelta()||.016,.05),now=clock.elapsedTime,moving=renderNow-lastMoveAt<320;
         lastRenderAt=renderNow;
-        animateAvatar(robotModel,moving,dt,now);
+        const distance = Math.hypot(robot.position.x - previousPlayerX, robot.position.z - previousPlayerZ);
+        const headingChange = avatarYaw - previousAvatarYaw;
+        previousPlayerX = robot.position.x;
+        previousPlayerZ = robot.position.z;
+        previousAvatarYaw = avatarYaw;
+        const turnRate = Math.atan2(Math.sin(headingChange), Math.cos(headingChange)) / dt;
+        animateAvatar(robotModel,moving ? distance / dt : 0,dt,now,turnRate);
         if(passengerMode)animateSeatedPilot(passengerPilotModel,now);
         robotShadow.material.opacity=moving?.21:.27;
         const blend=1-Math.exp(-12*dt);
         for(const avatar of remoteRobots.values()){
           const target=avatar.userData.target;
-          const moving=target&&Math.hypot(avatar.position.x-target.x,avatar.position.z-target.z)>.045;
+          const speed=target ? Math.hypot(avatar.position.x-target.x,avatar.position.z-target.z)*blend/dt : 0;
           if(target)avatar.position.lerp(target,blend);
           const yawDelta=-(avatar.userData.roomYaw||0)-avatar.rotation.y;
-          avatar.rotation.y+=Math.atan2(Math.sin(yawDelta),Math.cos(yawDelta))*blend;
-          animateAvatar(avatar.userData.crewModel,Boolean(moving),dt,now);
+          const turnStep=Math.atan2(Math.sin(yawDelta),Math.cos(yawDelta))*blend;
+          avatar.rotation.y+=turnStep;
+          animateAvatar(avatar.userData.crewModel,speed,dt,now,turnStep/dt);
         }
         rotateCamera(dt);
         renderer.render(scene,camera);

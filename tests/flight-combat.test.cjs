@@ -54,6 +54,7 @@ test('aim uses horizontal range and rejects targets behind or outside the cone',
 // Run the actual integration controller without a renderer, server or live player data.
 function environment(multiplayer=false) {
   const handlers=new Map(),nodes=new Map();let time=1000,modal=false;
+  const asteroidStore={};
   function node(name) {
     if(nodes.has(name))return nodes.get(name);
     const value={name,hidden:false,style:{},dataset:{},classList:{add(){},remove(){},toggle(){}},
@@ -68,7 +69,7 @@ function environment(multiplayer=false) {
     remoteShips:[],bodies:[],destroyedAsteroids:new Set(),asteroidEffects:new Map(),asteroidDamage:{},
     weaponSystem:{installed:true,mounts:[{kind:'pulse',damage:25,ammo:10}]},multiplayerEnabled:multiplayer,
     selected:null,targetManuallyChosen:false,stationAutoTargetId:null,combatTargetId:0,autopilot:false,orbitMode:false,routeTarget:null,followTargetId:0,routeMessage:'',combatMessage:'',
-    cameraYaw:0,cameraPitch:0,cameraYawTarget:0,cameraPitchTarget:0,shipBank:0,
+    cameraYaw:0,cameraPitch:0,cameraYawTarget:0,cameraPitchTarget:0,shipBank:0,asteroidStore,asteroidReserve:body=>asteroidStore[body.id]||(asteroidStore[body.id]={iron:20,damage:0,availableAt:0}),persistAsteroidStore(){},
     dockingCinematic:{active:false},pilotCabinAutopilot:false,miningState:{active:false},mineFeedbackUntil:0,
     W:1000,H:700,dist3:(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),fmt:Math.round,
     project:body=>({x:500,y:350,r:body.r,z:1000}),renderFireControls(){},closeProfile(){},pollCombatWorld(){},savePosition(){},
@@ -92,6 +93,19 @@ test('controller hits the nearest asteroid; lock never bypasses aim; damage frag
   c.player.yaw=Math.PI;env.advance(200);await c.flightCombat.fire();
   assert.equal(c.asteroidDamage.far,25);assert.equal(c.weaponSystem.mounts[0].ammo,4,'miss still consumes ammo');
 });
+test('flight combat keeps mobile steering active while a weapon fires', async () => {
+  const env=environment(),c=env.c;
+  c.bodies=[{id:'training-rock',type:'Asteroide',x:0,y:0,z:-1000,r:50,name:'Training rock'}];
+  c.flightCombat.setStick(.3,-.4);
+  const yawBefore=c.player.yaw;
+  await c.flightCombat.fire();
+  assert.equal(c.asteroidDamage['training-rock'],25,'the fire tap still reaches the combat controller');
+  assert.equal(c.weaponSystem.mounts[0].ammo,9);
+  c.flightCombat.step(.1);
+  assert.ok(c.player.yaw>yawBefore,'the joystick can keep steering after the fire request');
+  assert.ok(c.player.speed>0,'the joystick can keep accelerating after the fire request');
+  assert.equal(c.player.y,0);
+});
 test('continuous fire and movement stop on blur, modal or passenger role', async () => {
   const env=environment(),c=env.c;
   env.emit('window','keydown',{code:'KeyW'});c.flightCombat.step(1);assert.ok(c.player.speed>0);
@@ -107,6 +121,17 @@ test('multiplayer applies only confirmed damage and serializes each weapon reque
   c.socialRequest=(action,payload)=>{assert.equal(action,'weapon-fire');assert.equal(payload.user_id,2);requests++;return new Promise(r=>resolve=r);};
   const pending=c.flightCombat.fire();env.advance(500);await c.flightCombat.fire();assert.equal(requests,1);assert.equal(c.remoteShips[0].hull,100);
   resolve({hit:true,hull:75,ammo:9,destroyed:false});await pending;assert.equal(c.remoteShips[0].hull,75);assert.equal(c.weaponSystem.mounts[0].ammo,9);
+});
+test('multiplayer asteroid combat applies server damage and reconciles shared respawn state', async () => {
+  const env=environment(true),c=env.c,body={id:'asteroide_001',type:'Asteroide',x:0,y:0,z:-1000,r:40,name:'Shared'};
+  c.bodies=[body];c.flightCombat.select({id:body.id,type:'rock',body,radius:40});
+  c.socialRequest=async(action,payload)=>{assert.equal(action,'weapon-fire');assert.equal(payload.asteroid_id,body.id);return{hit:true,damage:25,ammo:9,destroyed:false,asteroid:{id:body.id,damage:55,respawnAtMs:0}}};
+  await c.flightCombat.fire();assert.equal(c.asteroidDamage[body.id],55);assert.equal(c.weaponSystem.mounts[0].ammo,9);
+  const respawnAt=Date.now()+1200000;
+  c.flightCombat.applySharedAsteroidStates({[body.id]:{damage:100,respawnAtMs:respawnAt}});
+  assert.ok(c.destroyedAsteroids.has(body.id));assert.equal(c.asteroidStore[body.id].combatRespawnAt,respawnAt);
+  c.flightCombat.applySharedAsteroidStates({});
+  assert.equal(c.destroyedAsteroids.has(body.id),false);assert.equal(c.asteroidDamage[body.id],undefined);
 });
 test('server miss and failure cannot damage a ship; a later confirmed kill removes it', async () => {
   const env=environment(true),c=env.c;

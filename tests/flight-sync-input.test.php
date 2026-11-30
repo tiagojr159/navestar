@@ -5,6 +5,7 @@ require_once __DIR__ . '/../src/Policies/PlanarWorldPolicy.php';
 require_once __DIR__ . '/../src/DTO/FlightSyncInput.php';
 
 use NaveStar\DTO\FlightSyncInput;
+use NaveStar\Policies\PlanarWorldPolicy;
 
 function expectFlightSync(bool $condition, string $message): void
 {
@@ -36,6 +37,10 @@ $input = FlightSyncInput::fromArray([
 
 expectFlightSync($input->x === 12.0 && $input->z === -18.0, 'Preserve planar coordinates.');
 expectFlightSync($input->yaw >= -M_PI && $input->yaw <= M_PI, 'Normalize heading.');
+$pose = PlanarWorldPolicy::normalizeFlightState(['x' => 1, 'y' => 9999, 'z' => 2, 'yaw' => 0, 'pitch' => 1, 'roll' => 1]);
+expectFlightSync($pose['y'] === 0.0 && $pose['pitch'] === 0.0 && $pose['roll'] === 0.0, 'Normalize altitude and vertical attitude to the planar world.');
+$service = file_get_contents(__DIR__ . '/../src/Services/FlightSyncService.php');
+expectFlightSync(is_string($service) && strpos($service, 'pos_y=0,pos_z=IF(docked_station_id IS NULL,?,pos_z)') !== false && strpos($service, 'pos_y=0,pos_z=CASE WHEN docked_station_id IS NULL') !== false, 'Flight sync persists altitude zero even for ships stored at a station on both database drivers.');
 expectFlightSync($input->speed === 50.0, 'Clamp speed to sync limit.');
 expectFlightSync($input->iron === 1000000 && $input->nickel === 0 && $input->cobalt === 0 && $input->ice === 13, 'Clamp cargo quantities.');
 expectFlightSync($input->fuel === 4000.0, 'Preserve fuel input for server capacity check.');

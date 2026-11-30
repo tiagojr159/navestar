@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS mission_contract_state (
+  user_id BIGINT UNSIGNED NOT NULL,
+  mission_id VARCHAR(100) NOT NULL,
+  ship_id BIGINT UNSIGNED NOT NULL,
+  mission_type VARCHAR(16) NOT NULL,
+  origin_id VARCHAR(64) NOT NULL,
+  destination_id VARCHAR(64) NOT NULL,
+  amount SMALLINT UNSIGNED NOT NULL,
+  reward_credits INT UNSIGNED NOT NULL,
+  paid_credits INT UNSIGNED NOT NULL DEFAULT 0,
+  delivered_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  onboard_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  phase ENUM('delivery','pickup','completed','cancelled') NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id,mission_id),
+  KEY ix_mission_contract_active (user_id,phase),
+  KEY ix_mission_contract_ship_active (ship_id,phase),
+  CONSTRAINT fk_mission_contract_state_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_mission_contract_state_ship FOREIGN KEY (ship_id) REFERENCES ships(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

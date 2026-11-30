@@ -67,7 +67,7 @@
       this.gamepadRequireNeutral = true;
     }
 
-    sample({ profile = 'arcade', triggers = new Map(), deadzone = value => value } = {}) {
+    sample({ profile = 'arcade', triggers = new Map(), deadzone = value => value, consumeActions = true } = {}) {
       if (!allowedContexts.has(this.context)) {
         this.releaseAll();
         return InputManager.neutral();
@@ -110,7 +110,7 @@
         interact: this.pulses.has('interact'),
         targetNext: this.pulses.has('targetNext')
       };
-      this.pulses.clear();
+      if (consumeActions) this.pulses.clear();
       return flightInput;
     }
 
